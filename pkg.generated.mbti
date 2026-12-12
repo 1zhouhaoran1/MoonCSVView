@@ -1,0 +1,15 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "1zhouhaoran1/csvview"
+
+// Values
+pub fn encode(Array[Array[String]], delimiter? : Char) -> String raise
+
+pub fn parse(String, delimiter? : Char) -> Array[Array[String]] raise
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits
