@@ -43,3 +43,10 @@ test "headerless input and embedded control characters" {
   assert_false(text.contains("\u001b"))
   assert_true(@csvview.export_table(table).contains("\u001b"))
 }
+
+///|
+test "a cell that exactly fits keeps its final character" {
+  let table = @csvview.table([["name"], ["1234"], ["12345"], ["杭州"]])
+  let text = @csvview.page(table, max_width=4)
+  assert_true(text.contains("name\n----\n1234\n123…\n杭州"))
+}

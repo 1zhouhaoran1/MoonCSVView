@@ -131,7 +131,9 @@ fn width(ch : Char) -> Int32 {
 fn visible(cell : String, limit : Int32) -> (String, Int32) {
   let buffer = StringBuilder()
   let mut n = 0
+  let mut consumed = 0
   for ch in cell {
+    consumed += ch.utf16_len()
     let value = match ch {
       '\n' => "\\n"
       '\r' => "\\r"
@@ -143,7 +145,7 @@ fn visible(cell : String, limit : Int32) -> (String, Int32) {
     } else {
       width(ch)
     }
-    if n + w > limit - 1 {
+    if n + w > limit || (n + w == limit && consumed < cell.length()) {
       buffer.write_string("…")
       n += 1
       break
