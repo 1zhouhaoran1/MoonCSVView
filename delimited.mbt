@@ -17,88 +17,128 @@ fn valid_separator(delimiter : Char) -> Unit raise {
 }
 
 ///|
-/// Accept doubled quotes, embedded line breaks, CRLF, LF, CR and a leading UTF-8 BOM.
-/// A quoted value must start at a field boundary.
-pub fn parse(
-  input : String,
-  delimiter~ : Char = ',',
-) -> Array[Array[String]] raise {
+/// A decoder keeps only the unfinished record between UTF-8 text chunks. Once
+/// an error occurs, discard the decoder instead of guessing where to resume.
+struct Decoder {
+  delimiter : Char
+  mut state : State
+  mut row : Array[String]
+  cell : StringBuilder
+  mut cr : Bool
+  mut first : Bool
+  mut count : Int32
+  mut closed : Bool
+}
+
+///|
+pub fn Decoder::Decoder(delimiter~ : Char = ',') -> Decoder raise {
   valid_separator(delimiter)
+  {
+    delimiter,
+    state: Start,
+    row: [],
+    cell: StringBuilder(),
+    cr: false,
+    first: true,
+    count: 0,
+    closed: false,
+  }
+}
+
+///|
+fn Decoder::field(self : Decoder) -> Unit {
+  self.row.push(self.cell.to_string())
+  self.cell.reset(keep_capacity=true)
+  self.state = Start
+}
+
+///|
+fn Decoder::emit(self : Decoder, records : Array[Array[String]]) -> Unit {
+  self.field()
+  records.push(self.row)
+  self.row = []
+  self.count += 1
+}
+
+///|
+fn Decoder::problem(self : Decoder, info : String) -> String {
+  "record \{self.count+1}, column \{self.row.length()+1}: \{info}"
+}
+
+///|
+/// Return every complete record. A CR at the end of a chunk consumes a following
+/// LF only outside quotes. A closing quote can still become an escaped quote.
+pub fn Decoder::feed(
+  self : Decoder,
+  chunk : String,
+) -> Array[Array[String]] raise {
+  guard !self.closed else { fail("decoder is closed") }
+  self.closed = true
   let records = []
-  let mut row = []
-  let mut cell : Array[Char] = []
-  let mut state = Start
-  let mut skip_lf = false
-  let mut first = true
-  for ch in input {
-    if first {
-      first = false
+  for ch in chunk {
+    if self.first {
+      self.first = false
       if ch == '\uFEFF' {
         continue
       }
     }
-    if skip_lf {
-      skip_lf = false
+    if self.cr {
+      self.cr = false
       if ch == '\n' {
         continue
       }
     }
-    if state is Quoted {
+    if self.state is Quoted {
       if ch == '"' {
-        state = Closed
+        self.state = Closed
       } else {
-        cell.push(ch)
+        self.cell.write_char(ch)
       }
-      continue
-    }
-    if ch == delimiter || ch == '\r' || ch == '\n' {
-      row.push(String::from_array(cell))
-      state = Start
-      cell = []
-      if ch != delimiter {
-        records.push(row)
-        row = []
-        skip_lf = ch == '\r'
-      }
-      continue
-    }
-    match state {
-      Start =>
-        if ch == '"' {
-          state = Quoted
-        } else {
-          state = Plain
-          cell.push(ch)
-        }
-      Plain => {
-        if ch == '"' {
-          fail(
-            "record \{records.length()+1}, column \{row.length()+1}: stray quote",
-          )
-        }
-        cell.push(ch)
-      }
-      Closed => {
-        guard ch == '"' else {
-          fail(
-            "record \{records.length()+1}, column \{row.length()+1}: data after closing quote",
-          )
-        }
-        cell.push(ch)
-        state = Quoted
-      }
-      Quoted => abort("quoted input handled above")
+    } else if ch == self.delimiter {
+      self.field()
+    } else if ch == '\r' || ch == '\n' {
+      self.emit(records)
+      self.cr = ch == '\r'
+    } else if self.state is Closed {
+      guard ch == '"' else { fail(self.problem("data after closing quote")) }
+      self.cell.write_char(ch)
+      self.state = Quoted
+    } else if ch == '"' {
+      guard self.state is Start else { fail(self.problem("stray quote")) }
+      self.state = Quoted
+    } else {
+      self.cell.write_char(ch)
+      self.state = Plain
     }
   }
-  if state is Quoted {
-    fail(
-      "record \{records.length()+1}, column \{row.length()+1}: unterminated quote",
-    )
+  self.closed = false
+  records
+}
+
+///|
+/// Finish once. A trailing newline does not imply another empty record.
+pub fn Decoder::finish(self : Decoder) -> Array[Array[String]] raise {
+  guard !self.closed else { fail("decoder is closed") }
+  self.closed = true
+  if self.state is Quoted {
+    fail(self.problem("unterminated quote"))
   }
-  if !row.is_empty() || !(state is Start) {
-    row.push(String::from_array(cell))
-    records.push(row)
+  let records = []
+  if !self.row.is_empty() || !(self.state is Start) {
+    self.emit(records)
   }
+  records
+}
+
+///|
+/// Parse a whole string with the same state machine used for chunked input.
+pub fn parse(
+  input : String,
+  delimiter~ : Char = ',',
+) -> Array[Array[String]] raise {
+  let decoder = Decoder(delimiter~)
+  let records = decoder.feed(input)
+  records.append(decoder.finish())
   records
 }
 

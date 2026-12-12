@@ -17,6 +17,11 @@ pub fn table(Array[Array[String]], header? : Bool) -> Table raise
 // Errors
 
 // Types and methods
+type Decoder
+pub fn Decoder::Decoder(delimiter? : Char) -> Self raise
+pub fn Decoder::feed(Self, String) -> Array[Array[String]] raise
+pub fn Decoder::finish(Self) -> Array[Array[String]] raise
+
 pub struct Table {
   header : Array[String]
   rows : Array[Array[String]]
