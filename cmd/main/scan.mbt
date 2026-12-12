@@ -15,7 +15,7 @@ priv struct ScanOptions {
 ///|
 /// Keep only the current decoder batch and the matching page. We keep reading
 /// past the window to validate shape and compute the exact number of matches.
-async fn scan_file(path : String, options : ScanOptions) -> Unit {
+async fn scan_file(path : String, options : ScanOptions) -> Int32 {
   guard options.offset >= 0 &&
     options.limit >= 1 &&
     options.limit <= 1000 &&
@@ -33,7 +33,7 @@ async fn scan_file(path : String, options : ScanOptions) -> Unit {
 }
 
 ///|
-async fn scan(reader : @io.Utf8Reader, opts : ScanOptions) -> Unit {
+async fn scan(reader : @io.Utf8Reader, opts : ScanOptions) -> Int32 {
   let decoder = @csvview.Decoder(delimiter=opts.delimiter)
   let mut plan : @csvview.Selector? = None
   let mut count = 0
@@ -103,4 +103,5 @@ async fn scan(reader : @io.Utf8Reader, opts : ScanOptions) -> Unit {
       ),
     )
   }
+  matched
 }

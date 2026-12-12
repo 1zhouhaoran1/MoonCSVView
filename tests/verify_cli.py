@@ -1,6 +1,7 @@
 """Run the built MoonBit CLI against independent data and reference tools."""
 from __future__ import annotations
 
+import argparse
 import csv
 import io
 from pathlib import Path
@@ -9,7 +10,15 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "_build/wasm/debug/build/cmd/main/main.wasm"
+arguments = argparse.ArgumentParser(description=__doc__)
+arguments.add_argument("--binary", type=Path, help="test this native executable instead of the Wasm build")
+options = arguments.parse_args()
+if options.binary:
+    BINARY = options.binary.resolve()
+    CLI = [BINARY]
+else:
+    BINARY = ROOT / "_build/wasm/debug/build/cmd/main/main.wasm"
+    CLI = ["moonrun", BINARY, "--"]
 
 
 def process(*args, cwd=ROOT, data=b"", fail=False):
@@ -24,11 +33,11 @@ def process(*args, cwd=ROOT, data=b"", fail=False):
 
 
 def run(*args, **options):
-    return process("moonrun", BINARY, "--", *args, **options).decode("utf-8")
+    return process(*CLI, *args, **options).decode("utf-8")
 
 
 if not BINARY.is_file():
-    raise SystemExit("Run moon build --target wasm first.")
+    raise SystemExit(f"Build the selected CLI first. Missing file {BINARY}")
 
 
 rng = random.Random(37)
@@ -61,10 +70,16 @@ with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
     assert "tail" in view and "Rows 2–2 of 2" in view and "first" not in view
     assert run("view", "-", "--limit", "1", data=content + b"invalid\n", fail=True) == ""
     assert run("export", "-", data=content + b'invalid\n', fail=True) == ""
-    assert run("view", "-", "--no-header", "--column", "c2", data=b"v,x\n").startswith("c2\n")
+    assert run("view", "-", "--no-header", "--column", "c2", data=b"v,x\n").splitlines()[0] == "c2"
     assert "Rows 0–0 of 0" in run("view", "-", data=b"x,y\n")
     demo = "examples/orders.csv"
     pages = run("browse", demo, "--limit", "2", data=b"n\np\n/tea\nq\n")
+    assert run("browse", demo, "--limit", "2", "--rescan", data=b"n\np\n/tea\nq\n") == pages
+    actions = b"n\nn\nn\np\n/none\n/TEA\n/\np\nq\n"
+    filtered = ["browse", demo, "--limit", "2", "--in", "item", "--ignore-case", "--column", "order"]
+    assert run(*filtered, "--rescan", data=actions) == run(*filtered, data=actions)
+    assert run("browse", "-", "--rescan", data=b"q\n", fail=True) == ""
+    assert run("view", demo, "--rescan", fail=True) == ""
     for marker in ["Rows 1–2 of 6", "Rows 3–4 of 6", "Rows 1–2 of 2"]:
         assert marker in pages, pages
     assert run("view", "-", data=b'a,b\n"bad', fail=True) == ""
