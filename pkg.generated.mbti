@@ -4,11 +4,23 @@ package "1zhouhaoran1/csvview"
 // Values
 pub fn encode(Array[Array[String]], delimiter? : Char) -> String raise
 
+pub fn export_table(Table, delimiter? : Char) -> String raise
+
+pub fn page(Table, offset? : Int32, limit? : Int32, max_width? : Int32) -> String raise
+
 pub fn parse(String, delimiter? : Char) -> Array[Array[String]] raise
+
+pub fn select(Table, columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool) -> Table raise
+
+pub fn table(Array[Array[String]], header? : Bool) -> Table raise
 
 // Errors
 
 // Types and methods
+pub struct Table {
+  header : Array[String]
+  rows : Array[Array[String]]
+}
 
 // Type aliases
 
