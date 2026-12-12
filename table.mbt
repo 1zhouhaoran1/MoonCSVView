@@ -48,6 +48,85 @@ fn index_of(header : Array[String], name : String) -> Int32 raise {
 }
 
 ///|
+/// Bind the projection and filter once to the input header, before reading rows.
+pub struct Selector {
+  header : Array[String]
+  priv size : Int32
+  priv indexes : Array[Int32]
+  priv position : Int32?
+  priv needle : String
+  priv ignore_case : Bool
+}
+
+///|
+pub fn selector(
+  header : Array[String],
+  columns~ : Array[String] = [],
+  search~ : String = "",
+  scope? : String,
+  ignore_case~ : Bool = false,
+) -> Selector raise {
+  guard !header.is_empty() else { fail("empty header") }
+  let indexes = columns.map(name => index_of(header, name))
+  let position = match scope {
+    Some(field) => Some(index_of(header, field))
+    None => None
+  }
+  let needle = if ignore_case { search.to_lower() } else { search }
+  {
+    header: if columns.is_empty() {
+      header.copy()
+    } else {
+      columns.copy()
+    },
+    size: header.length(),
+    indexes,
+    position,
+    needle,
+    ignore_case,
+  }
+}
+
+///|
+/// Check the width of every record, including those that the filter drops.
+pub fn Selector::project(
+  self : Selector,
+  row : Array[String],
+  record : Int32,
+) -> Array[String]? raise {
+  guard row.length() == self.size else {
+    fail(
+      "record \{record}: expected \{self.size} columns, found \{row.length()}",
+    )
+  }
+  fn matches(value : String) -> Bool {
+    if self.ignore_case {
+      value.to_lower().contains(self.needle)
+    } else {
+      value.contains(self.needle)
+    }
+  }
+  let found = if self.needle.is_empty() {
+    true
+  } else {
+    match self.position {
+      Some(i) => matches(row[i])
+      None => row.any(matches)
+    }
+  }
+  if !found {
+    return None
+  }
+  Some(
+    if self.indexes.is_empty() {
+      row
+    } else {
+      self.indexes.map(i => row[i])
+    },
+  )
+}
+
+///|
 /// Search original rows before projection, so matches can use a hidden column.
 pub fn select(
   data : Table,
@@ -56,47 +135,14 @@ pub fn select(
   scope? : String,
   ignore_case~ : Bool = false,
 ) -> Table raise {
-  let indexes = columns.map(name => index_of(data.header, name))
-  let position = match scope {
-    Some(field) => Some(index_of(data.header, field))
-    None => None
-  }
-  let needle = if ignore_case { search.to_lower() } else { search }
-  fn matches(value : String) -> Bool {
-    if ignore_case {
-      value.to_lower().contains(needle)
-    } else {
-      value.contains(needle)
-    }
-  }
+  let plan = selector(data.header, columns~, search~, scope?, ignore_case~)
   let selected = []
-  for row in data.rows {
-    let found = if needle.is_empty() {
-      true
-    } else {
-      match position {
-        Some(i) => matches(row[i])
-        None => row.any(matches)
-      }
-    }
-    if found {
-      selected.push(
-        if indexes.is_empty() {
-          row
-        } else {
-          indexes.map(i => row[i])
-        },
-      )
+  for i, row in data.rows {
+    if plan.project(row, i + 2) is Some(result) {
+      selected.push(result)
     }
   }
-  {
-    header: if columns.is_empty() {
-      data.header
-    } else {
-      columns
-    },
-    rows: selected,
-  }
+  { header: plan.header, rows: selected, }
 }
 
 ///|
@@ -171,10 +217,38 @@ pub fn page(
     fail("limit must be 1–1000 and width 4–200")
   }
   let stop = offset + (data.rows.length() - offset).min(limit)
-  let widths = Array::make(data.header.length(), 0)
+  window(
+    data.header,
+    data.rows[offset:stop],
+    offset,
+    data.rows.length(),
+    max_width~,
+  )
+}
+
+///|
+/// Render an already selected page without keeping earlier or later rows.
+pub fn window(
+  header : Array[String],
+  rows : ArrayView[Array[String]],
+  offset : Int32,
+  total : Int32,
+  max_width~ : Int32 = 28,
+) -> String raise {
+  guard offset >= 0 && offset <= total && rows.length() <= total - offset else {
+    fail("page offset out of range")
+  }
+  guard max_width >= 4 && max_width <= 200 && rows.length() <= 1000 else {
+    fail("invalid page dimensions")
+  }
+  let stop = offset + rows.length()
+  let widths = Array::make(header.length(), 0)
   let table = []
   for i in -1..<(stop - offset) {
-    let row = if i < 0 { data.header } else { data.rows[offset + i] }
+    let row = if i < 0 { header } else { rows[i] }
+    guard row.length() == widths.length() else {
+      fail("inconsistent page width")
+    }
     let cells = []
     for j, cell in row {
       let (text, w) = visible(cell, max_width)
@@ -196,6 +270,6 @@ pub fn page(
     }
   }
   let first = if offset == stop { 0 } else { offset + 1 }
-  lines.push("Rows \{first}–\{stop} of \{data.rows.length()}")
+  lines.push("Rows \{first}–\{stop} of \{total}")
   lines.join("\n")
 }

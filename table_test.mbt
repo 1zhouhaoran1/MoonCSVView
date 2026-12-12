@@ -50,3 +50,32 @@ test "a cell that exactly fits keeps its final character" {
   let text = @csvview.page(table, max_width=4)
   assert_true(text.contains("name\n----\n1234\n123…\n杭州"))
 }
+
+///|
+test "a precompiled projection checks rows that match and rows that do not" {
+  let plan = @csvview.selector(
+    ["id", "city"],
+    columns=["id"],
+    scope="city",
+    search="east",
+    ignore_case=true,
+  )
+  assert_eq(plan.header, ["id"])
+  assert_eq(plan.project(["11", "EAST"], 43), Some(["11"]))
+  assert_eq(plan.project(["12", "west"], 44), None)
+  assert_true((Some(plan.project(["bad"], 45)) catch { _ => None }) is None)
+}
+
+///|
+test "rendering a retained window is identical to slicing a whole table" {
+  let records = [["id"], ["first"], ["second"], ["third"]]
+  let page = @csvview.page(@csvview.table(records), offset=1, limit=1)
+  assert_eq(@csvview.window(["id"], [["second"]], 1, 3), page)
+  assert_true(
+    (Some(@csvview.window(["id"], [["x", "y"]], 0, 1)) catch { _ => None })
+    is None,
+  )
+  assert_true(
+    (Some(@csvview.window(["id"], [["x"]], 2, 2)) catch { _ => None }) is None,
+  )
+}

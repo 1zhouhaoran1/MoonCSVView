@@ -12,7 +12,11 @@ pub fn parse(String, delimiter? : Char) -> Array[Array[String]] raise
 
 pub fn select(Table, columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool) -> Table raise
 
+pub fn selector(Array[String], columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool) -> Selector raise
+
 pub fn table(Array[Array[String]], header? : Bool) -> Table raise
+
+pub fn window(Array[String], ArrayView[Array[String]], Int32, Int32, max_width? : Int32) -> String raise
 
 // Errors
 
@@ -21,6 +25,12 @@ type Decoder
 pub fn Decoder::Decoder(delimiter? : Char) -> Self raise
 pub fn Decoder::feed(Self, String) -> Array[Array[String]] raise
 pub fn Decoder::finish(Self) -> Array[Array[String]] raise
+
+pub struct Selector {
+  header : Array[String]
+  // private fields
+}
+pub fn Selector::project(Self, Array[String], Int32) -> Array[String]? raise
 
 pub struct Table {
   header : Array[String]
