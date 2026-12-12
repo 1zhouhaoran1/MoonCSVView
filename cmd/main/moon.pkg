@@ -2,6 +2,7 @@ import {
   "1zhouhaoran1/csvview",
   "moonbitlang/core/env",
   "moonbitlang/core/async/stdio",
+  "moonbitlang/core/async/io",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/string",
 }

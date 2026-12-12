@@ -42,14 +42,27 @@ with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
         with file.open("w", encoding="utf-8-sig", newline="") as out:
             csv.writer(out, delimiter=delim).writerows([header, *rows])
         result = run("export", file)
+        assert run("export", file, "--stream") == result
         assert list(csv.reader(io.StringIO(result, newline=""), delimiter=delim)) == [header, *rows]
         args = ["export", "-", "--search", "keep", "--ignore-case", "--in", "kind",
                 "--column", "memo", "--column", "key"]
         if suffix == "tsv":
             args.append("--tsv")
         subset = run(*args, data=file.read_bytes())
+        assert run(*args, "--stream", data=file.read_bytes()) == subset
         expected = [["memo", "key"]] + [[r[2], r[0]] for r in rows[::3]]
         assert list(csv.reader(io.StringIO(subset, newline=""), delimiter=delim)) == expected
+    long_value = ("数据,📷\r\n" + '"') * 8000
+    target = io.StringIO(newline="")
+    csv.writer(target).writerows([["id", "value"], ["first", long_value], ["last","tail"]])
+    content = target.getvalue().encode()
+    assert run("export", "-", "--stream", data=content).encode() == content
+    view = run("view", "-", "--offset", "1", "--limit", "1", data=content)
+    assert "tail" in view and "Rows 2–2 of 2" in view and "first" not in view
+    assert run("view", "-", "--limit", "1", data=content + b"invalid\n", fail=True) == ""
+    assert run("export", "-", data=content + b'invalid\n', fail=True) == ""
+    assert run("view", "-", "--no-header", "--column", "c2", data=b"v,x\n").startswith("c2\n")
+    assert "Rows 0–0 of 0" in run("view", "-", data=b"x,y\n")
     demo = "examples/orders.csv"
     pages = run("browse", demo, "--limit", "2", data=b"n\np\n/tea\nq\n")
     for marker in ["Rows 1–2 of 6", "Rows 3–4 of 6", "Rows 1–2 of 2"]:

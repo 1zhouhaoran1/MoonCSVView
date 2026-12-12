@@ -4,6 +4,7 @@ let usage =
   #|  view   FILE   [OPTIONS]     Print one page
   #|  browse FILE   [OPTIONS]     n next, p previous, /TEXT search, / clear, q quit
   #|  export FILE   [OPTIONS]     Write all matching rows to stdout as CSV or TSV
+  #|Use --stream with export to emit results in batches as the input arrives.
   #|Options: --tsv --no-header --column NAME (repeatable) --search TEXT
   #|         --in NAME --ignore-case --limit N --offset N --width N
   #|For view and export use '-' to read stdin. Files ending in .tsv use tabs.
@@ -16,6 +17,7 @@ async fn run(args : ArrayView[String]) -> Unit {
       let mut options = tail
       let mut tsv = path.to_lower().has_suffix(".tsv")
       let mut header = true
+      let mut stream = false
       let mut ignore_case = false
       let mut search = ""
       let mut scope = None
@@ -25,6 +27,10 @@ async fn run(args : ArrayView[String]) -> Unit {
       let mut width = 28
       while !options.is_empty() {
         match options {
+          ["--stream", .. rest] if args[0] == "export" => {
+            stream = true
+            options = rest
+          }
           ["--tsv", .. rest] => {
             tsv = true
             options = rest
@@ -68,6 +74,22 @@ async fn run(args : ArrayView[String]) -> Unit {
       guard path != "-" || args[0] != "browse" else {
         fail("browse needs a file because stdin carries commands")
       }
+      if args[0] == "view" || stream {
+        let opts = ScanOptions::{
+          delimiter,
+          header,
+          ignore_case,
+          search,
+          scope,
+          columns,
+          limit,
+          offset,
+          width,
+          stream,
+        }
+        scan_file(path, opts)
+        return
+      }
       let input = if path == "-" {
         @stdio.stdin.text.read_all()
       } else {
@@ -87,9 +109,6 @@ async fn run(args : ArrayView[String]) -> Unit {
       }
       while true {
         println(@csvview.page(result, offset~, limit~, max_width=width))
-        if args[0] == "view" {
-          break
-        }
         @stdio.stderr.text.write("[n]ext [p]rev /find [q]uit > ")
         guard @stdio.stdin.text.read_line() is Some(line) else { break }
         match line.trim().to_owned() {
