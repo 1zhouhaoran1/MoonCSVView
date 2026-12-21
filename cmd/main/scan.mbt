@@ -1,107 +1,75 @@
 ///|
-priv struct ScanOptions {
-  delimiter : Char
-  header : Bool
-  ignore_case : Bool
-  search : String
-  scope : String?
-  columns : Array[String]
-  limit : Int32
-  offset : Int32
-  width : Int32
-  stream : Bool
-}
-
-///|
-/// Keep only the current decoder batch and the matching page. We keep reading
-/// past the window to validate shape and compute the exact number of matches.
-async fn scan_file(path : String, options : ScanOptions) -> Int32 {
-  guard options.offset >= 0 &&
-    options.limit >= 1 &&
-    options.limit <= 1000 &&
-    options.width >= 4 &&
-    options.width <= 200 else {
-    fail("offset must be nonnegative, limit 1–1000 and width 4–200")
-  }
+async fn scan_file(path : String, opts : ScanOptions) -> Int32 {
   if path == "-" {
-    scan(@stdio.stdin.text, options)
+    scan(@stdio.stdin.text, opts)
   } else {
     let file = @fs.open(path, mode=ReadOnly)
     defer file.close()
-    scan(@io.Utf8Reader(file), options)
+    scan(@io.Utf8Reader(file), opts)
   }
 }
 
 ///|
+/// Pages retain just the requested window. A validated export buffers encoded
+/// matches until EOF, whereas a streaming export writes each batch immediately.
 async fn scan(reader : @io.Utf8Reader, opts : ScanOptions) -> Int32 {
-  let decoder = @csvview.Decoder(delimiter=opts.delimiter)
-  let mut plan : @csvview.Selector? = None
-  let mut count = 0
-  let mut matched = 0
+  let limit = match opts.action {
+    Export(..) => None
+    _ => Some(opts.limit)
+  }
+  let scanner = @csvview.Scanner(
+    delimiter=opts.delimiter,
+    header=opts.header,
+    columns=opts.columns,
+    search?=opts.search,
+    scope?=opts.scope,
+    ignore_case=opts.ignore_case,
+    exact=opts.exact,
+    offset=opts.offset,
+    limit?,
+  )
   let kept = []
+  let buffered = []
+  let mut need_header = true
   while true {
     let part = reader.read()
     let rows = match part {
-      Some(text) => decoder.feed(text)
-      None => decoder.finish()
+      Some(text) => scanner.feed(text)
+      None => scanner.finish()
     }
-    let pending = []
-    for row in rows {
-      count += 1
-      let projection = match plan {
-        Some(p) => p
-        None => {
-          let names = if opts.header {
-            row
+    match opts.action {
+      Export(delimiter~, stream~) => {
+        if need_header && scanner.header() is Some(names) {
+          rows.insert(0, names)
+          need_header = false
+        }
+        if !rows.is_empty() {
+          let batch = @csvview.encode(rows, delimiter~)
+          if stream {
+            @stdio.stdout.text.write(batch)
           } else {
-            Array::makei(row.length(), i => "c\{i+1}")
+            buffered.push(batch)
           }
-          let compiled = @csvview.selector(
-            names,
-            columns=opts.columns,
-            search=opts.search,
-            scope?=opts.scope,
-            ignore_case=opts.ignore_case,
-          )
-          plan = Some(compiled)
-          if opts.stream {
-            pending.push(compiled.header)
-          }
-          if opts.header {
-            continue
-          }
-          compiled
         }
       }
-      if projection.project(row, count) is Some(cells) {
-        if opts.stream {
-          pending.push(cells)
-        } else if matched >= opts.offset && kept.length() < opts.limit {
-          kept.push(cells)
-        }
-        matched += 1
-      }
-    }
-    if !pending.is_empty() {
-      @stdio.stdout.text.write(
-        @csvview.encode(pending, delimiter=opts.delimiter),
-      )
+      _ => kept.append(rows)
     }
     if part is None {
       break
     }
   }
-  guard plan is Some(projection) else { fail("empty input") }
-  if !opts.stream {
-    println(
-      @csvview.window(
-        projection.header,
-        kept,
-        opts.offset,
-        matched,
-        max_width=opts.width,
-      ),
-    )
+  let total = scanner.matched()
+  match opts.action {
+    Export(..) =>
+      for batch in buffered {
+        @stdio.stdout.text.write(batch)
+      }
+    _ => {
+      guard scanner.header() is Some(names) else { raise @csvview.EmptyInput }
+      println(
+        @csvview.window(names, kept, opts.offset, total, max_width=opts.width),
+      )
+    }
   }
-  matched
+  total
 }

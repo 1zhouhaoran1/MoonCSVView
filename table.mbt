@@ -199,7 +199,14 @@ pub fn export_table(
 /// Approximate terminal display width for common CJK and emoji characters.
 fn width(ch : Char) -> Int32 {
   let cp = ch.to_int()
-  if (cp >= 0x0300 && cp <= 0x036f) || cp == 0xfe0f || cp == 0x200d {
+  if (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x1ab0 && cp <= 0x1aff) ||
+    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    (cp >= 0x200c && cp <= 0x200d) ||
+    (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0xfe20 && cp <= 0xfe2f) ||
+    (cp >= 0x1f3fb && cp <= 0x1f3ff) {
     return 0
   }
   if (cp >= 0x2e80 && cp <= 0xa4cf) ||
@@ -218,29 +225,44 @@ fn width(ch : Char) -> Int32 {
 fn visible(cell : String, limit : Int32) -> (String, Int32) {
   let buffer = StringBuilder()
   let mut n = 0
-  let mut consumed = 0
+  // Delay the last glyph until another positive-width glyph requires an
+  // ellipsis. Combining marks at the right edge belong to the preceding base.
+  let mut edge : StringBuilder? = None
   for ch in cell {
-    consumed += ch.utf16_len()
-    let value = match ch {
-      '\n' => "\\n"
-      '\r' => "\\r"
-      '\t' => "\\t"
-      _ => if ch.is_control() { "?" } else { ch.to_string() }
+    let escaped = match ch {
+      '\n' => Some("\\n")
+      '\r' => Some("\\r")
+      '\t' => Some("\\t")
+      '\u200c' | '\u200d' => None
+      _ => if ch.is_printable() { None } else { Some("?") }
     }
-    let w = if value.length() == 2 && ch.is_ascii_control() {
-      2
-    } else {
-      width(ch)
+    let w = match escaped {
+      Some(text) => text.length()
+      None => width(ch)
     }
-    if n + w > limit || (n + w == limit && consumed < cell.length()) {
-      buffer.write_string("…")
-      n += 1
-      break
+    if w > 0 && (edge is Some(_) || n + w > limit) {
+      buffer.write_char('…')
+      return (buffer.to_string(), n + 1)
     }
-    buffer.write_string(value)
-    n += w
+    if n + w == limit {
+      edge = Some(StringBuilder())
+    }
+    let output = match edge {
+      Some(tail) => tail
+      None => {
+        n += w
+        buffer
+      }
+    }
+    match escaped {
+      Some(text) => output.write_string(text)
+      None => output.write_char(ch)
+    }
   }
-  (buffer.to_string(), n)
+  match edge {
+    Some(tail) => (buffer.to_string() + tail.to_string(), limit)
+    None => (buffer.to_string(), n)
+  }
 }
 
 ///|

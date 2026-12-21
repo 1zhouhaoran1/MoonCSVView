@@ -130,3 +130,26 @@ test "invalid configuration and unresolved columns produce typed errors" {
   ignore(past.feed("id\n1"))
   assert_true(csv_problem(() => past.finish()) is Some(@csvview.InvalidPage(_)))
 }
+
+///|
+test "error messages identify malformed data without source locations" {
+  guard csv_problem(() => @csvview.parse("x", delimiter='\n')) is Some(bad) else {
+    fail("invalid delimiter accepted")
+  }
+  assert_true("\{bad}".contains("delimiter"))
+  let scanner = @csvview.Scanner()
+  ignore(scanner.feed("a,b\r\n\"two\nlines\",2\r\none"))
+  guard csv_problem(() => scanner.finish()) is Some(err) else {
+    fail("ragged row accepted")
+  }
+  assert_eq("\{err}", "record 3: expected 2 columns, found 1")
+  guard csv_problem(() => @csvview.encode([[]])) is Some(zero) else {
+    fail("encoded an unrepresentable row")
+  }
+  assert_eq("\{zero}", "cannot represent a zero-column record")
+  guard csv_problem(() => @csvview.selector(["id"], scope="city"))
+    is Some(missing) else {
+    fail("accepted a missing column")
+  }
+  assert_eq("\{missing}", "unknown column: city")
+}

@@ -90,3 +90,34 @@ test "empty windows at EOF have no visible row range" {
     is Some(@csvview.WidthMismatch(record=3, expected=1, actual=2)),
   )
 }
+
+///|
+test "display width keeps combining marks and truncates complete escape sequences" {
+  let data = @csvview.table([
+    ["name"],
+    ["123e\u0301"],
+    ["123e\u0301x"],
+    ["👍🏽好"],
+    ["ab\t"],
+    ["ab\rx"],
+    ["abc好"],
+    ["好好好"],
+  ])
+  assert_eq(
+    @csvview.page(data, max_width=4),
+    "name\n----\n123e\u0301\n123…\n👍🏽好\nab\\t\nab…\nabc…\n好…\nRows 1–7 of 7",
+  )
+}
+
+///|
+test "Unicode line separators and direction overrides cannot rearrange a page" {
+  let data = @csvview.table([["text"], ["a\u2028b\u2029c\u202ed\u009be"]])
+  assert_true(@csvview.page(data).contains("a?b?c?d?e"))
+  assert_true(@csvview.export_table(data).contains(data.rows[0][0]))
+  let joined = @csvview.table([["icon"], ["👩\u200d💻"]])
+  assert_true(@csvview.page(joined, max_width=4).contains("👩\u200d💻"))
+  assert_true(
+    csv_problem(() => @csvview.window(["text"], [], 0, 0, max_width=3))
+    is Some(@csvview.InvalidPage(_)),
+  )
+}

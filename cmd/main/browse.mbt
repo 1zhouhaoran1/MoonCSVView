@@ -19,9 +19,10 @@ async fn browse(
             let found = @csvview.select(
               table,
               columns=opts.columns,
-              search~,
+              search?,
               scope?=opts.scope,
               ignore_case=opts.ignore_case,
+              exact=opts.exact,
             )
             cache = Some(found)
             found
@@ -33,18 +34,34 @@ async fn browse(
         result.rows.length()
       }
     }
-    @stdio.stderr.text.write("[n]ext [p]rev /find [q]uit > ")
-    guard @stdio.stdin.text.read_line() is Some(line) else { break }
-    match line.trim().to_owned() {
-      "q" | "quit" => break
-      "n" | "" => if total - offset > opts.limit { offset += opts.limit }
-      "p" => offset = (offset - opts.limit).max(0)
-      cmd if cmd.has_prefix("/") => {
-        search = cmd[1:].to_owned()
+    while true {
+      @stdio.stderr.text.write("[n]ext [p]rev first last g ROW /find [q]uit > ")
+      guard @stdio.stdin.text.read_line() is Some(line) else { return }
+      if line.strip_prefix("/") is Some(term) {
+        search = if term.is_empty() { None } else { Some(term.to_owned()) }
         cache = None
         offset = 0
+        break
       }
-      _ => @stdio.stderr.text.write("Unknown command\n")
+      match line.trim().to_owned() {
+        "q" | "quit" => return
+        "n" | "" => if total - offset > opts.limit { offset += opts.limit }
+        "p" => offset = (offset - opts.limit).max(0)
+        "first" => offset = 0
+        "last" => offset = (total - 1).max(0) / opts.limit * opts.limit
+        cmd if cmd.has_prefix("g ") => {
+          guard decimal(cmd[2:].trim()) is Some(row) && row >= 1 && row <= total else {
+            @stdio.stderr.text.write("No such row in \{total} matches\n")
+            continue
+          }
+          offset = (row - 1) / opts.limit * opts.limit
+        }
+        _ => {
+          @stdio.stderr.text.write("Unknown command\n")
+          continue
+        }
+      }
+      break
     }
   }
 }

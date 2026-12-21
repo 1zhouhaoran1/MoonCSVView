@@ -21,19 +21,37 @@ else:
     CLI = ["moonrun", BINARY, "--"]
 
 
-def process(*args, cwd=ROOT, data=b"", fail=False):
-    result = subprocess.run([str(arg) for arg in args], cwd=cwd, input=data,
+def invoke(*args, data=b"", status=0):
+    result = subprocess.run([str(arg) for arg in (*CLI, *args)], cwd=ROOT, input=data,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             timeout=45, check=False)
-    if (result.returncode == 0) == fail:
+    if result.returncode != status:
         raise AssertionError((args, result.returncode,
                               result.stderr.decode("utf-8", "replace")[:700],
                               result.stdout.decode("utf-8", "replace")[:350]))
-    return result.stdout
+    return result
 
 
-def run(*args, **options):
-    return process(*CLI, *args, **options).decode("utf-8")
+def run(*args, data=b""):
+    return invoke(*args, data=data).stdout.decode("utf-8")
+
+
+def reject(*args, data=b"", status=1, message=None):
+    result = invoke(*args, data=data, status=status)
+    assert result.stdout == b"", (args, result.stdout[:350])
+    error = result.stderr.decode("utf-8")
+    assert error.startswith("csvview: ") and len(error.splitlines()) == 1, error
+    assert "\x1b" not in error and ".mbt:" not in error, error
+    if message:
+        assert message in error, error
+
+
+def records(text, delimiter=","):
+    return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True))
+
+
+def ranges(text):
+    return [line for line in text.splitlines() if line.startswith("Rows ")]
 
 
 if not BINARY.is_file():
@@ -46,21 +64,27 @@ with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
     for delim, suffix in [(",", "csv"), ("\t", "tsv")]:
         header = ["key", "name", "memo", "kind"]
         rows = [[str(i), "".join(rng.choices(parts, k=8)), "".join(rng.choices(parts, k=5)),
-                 "Keep" if i % 3 == 0 else "omit"] for i in range(120)]
+                 ("Keep", "omit", "Keeper")[i % 3]] for i in range(120)]
         file = Path(temp) / ("原始数据." + suffix)
         with file.open("w", encoding="utf-8-sig", newline="") as out:
             csv.writer(out, delimiter=delim).writerows([header, *rows])
         result = run("export", file)
         assert run("export", file, "--stream") == result
-        assert list(csv.reader(io.StringIO(result, newline=""), delimiter=delim)) == [header, *rows]
+        assert records(result, delim) == [header, *rows]
         args = ["export", "-", "--search", "keep", "--ignore-case", "--in", "kind",
                 "--column", "memo", "--column", "key"]
         if suffix == "tsv":
             args.append("--tsv")
         subset = run(*args, data=file.read_bytes())
         assert run(*args, "--stream", data=file.read_bytes()) == subset
-        expected = [["memo", "key"]] + [[r[2], r[0]] for r in rows[::3]]
-        assert list(csv.reader(io.StringIO(subset, newline=""), delimiter=delim)) == expected
+        expected = [["memo", "key"]] + [[r[2], r[0]] for r in rows if "keep" in r[3].lower()]
+        assert records(subset, delim) == expected
+        other, output_delim = ("tsv", "\t") if suffix == "csv" else ("csv", ",")
+        exact = [*args, "--exact", "--output-format", other]
+        converted = run(*exact, data=file.read_bytes())
+        assert run(*exact, "--stream", data=file.read_bytes()) == converted
+        assert records(converted, output_delim) == [["memo", "key"]] + [[r[2], r[0]] for r in rows[::3]]
+        assert records(run("export", file, "--output-format", other), output_delim) == [header, *rows]
     long_value = ("数据,📷\r\n" + '"') * 8000
     target = io.StringIO(newline="")
     csv.writer(target).writerows([["id", "value"], ["first", long_value], ["last","tail"]])
@@ -68,8 +92,14 @@ with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
     assert run("export", "-", "--stream", data=content).encode() == content
     view = run("view", "-", "--offset", "1", "--limit", "1", data=content)
     assert "tail" in view and "Rows 2–2 of 2" in view and "first" not in view
-    assert run("view", "-", "--limit", "1", data=content + b"invalid\n", fail=True) == ""
-    assert run("export", "-", data=content + b'invalid\n', fail=True) == ""
+    for bad, reason in [(b"invalid\n", "record 4: expected 2 columns, found 1"),
+                        (b'4,"bad', "record 4, column 2: unterminated quote"),
+                        (b"4,\xf0\x9f", "invalid UTF-8")]:
+        reject("view", "-", "--limit", "1", data=content + bad, message=reason)
+        reject("export", "-", "--in", "id", "--search", "first", data=content + bad, message=reason)
+        partial = invoke("export", "-", "--stream", data=content + bad, status=1)
+        assert reason in partial.stderr.decode()
+        assert partial.stdout.startswith(b"id,value\r\n") and content.startswith(partial.stdout)
     assert run("view", "-", "--no-header", "--column", "c2", data=b"v,x\n").splitlines()[0] == "c2"
     assert "Rows 0–0 of 0" in run("view", "-", data=b"x,y\n")
     demo = "examples/orders.csv"
@@ -78,9 +108,52 @@ with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
     actions = b"n\nn\nn\np\n/none\n/TEA\n/\np\nq\n"
     filtered = ["browse", demo, "--limit", "2", "--in", "item", "--ignore-case", "--column", "order"]
     assert run(*filtered, "--rescan", data=actions) == run(*filtered, data=actions)
-    assert run("browse", "-", "--rescan", data=b"q\n", fail=True) == ""
-    assert run("view", demo, "--rescan", fail=True) == ""
+    reject("browse", "-", "--rescan", data=b"q\n", status=2, message="stdin")
+    reject("view", demo, "--rescan", status=2, message="--rescan")
     for marker in ["Rows 1–2 of 6", "Rows 3–4 of 6", "Rows 1–2 of 2"]:
         assert marker in pages, pages
-    assert run("view", "-", data=b'a,b\n"bad', fail=True) == ""
-print("PASS: 240 randomized CSV/TSV records, stdin, projection and interactive navigation.")
+    reject("view", "-", data=b'a,b\n"bad', message="record 2, column 1")
+
+    delivery = ["--in", "city", "--search", "杭州", "--exact", "--column", "order", "--column", "note"]
+    assert records(run("export", demo, *delivery)) == [
+        ["order", "note"], ["A101", "gift, large"], ["A103", 'blue "ink"']]
+    assert "fragile\\nhandle with care" in run("view", demo, "--limit", "3")
+    assert run("export", "examples/scores.tsv", "--in", "subject", "--search", "math", "--exact",
+               "--column", "name", "--column", "score", "--output-format", "csv") == (
+        "name,score\r\nAda,96\r\n林,91\r\n")
+
+    jumps = b"last\ng 3\ng 0\ng 7\ng bad\nfirst\n/tea\nlast\n/absent\nlast\n/\ng 6\nq\n"
+    cached = invoke(*filtered, "--exact", data=jumps)
+    rescanned = invoke(*filtered, "--rescan", "--exact", data=jumps)
+    assert (cached.stdout, cached.stderr) == (rescanned.stdout, rescanned.stderr)
+    assert cached.stderr.count(b"No such row") == 3
+    assert ranges(cached.stdout.decode()) == [
+        "Rows 1–2 of 6", "Rows 5–6 of 6", "Rows 3–4 of 6", "Rows 1–2 of 6",
+        "Rows 1–2 of 2", "Rows 1–2 of 2", "Rows 0–0 of 0", "Rows 0–0 of 0",
+        "Rows 1–2 of 6", "Rows 5–6 of 6"]
+
+    values = Path(temp) / "spaces.TSV"
+    values.write_bytes(b"1\ttea \n2\ttea\n3\t\n4\tteapot")
+    args = ["--no-header", "--column", "c1", "--in", "c2", "--exact"]
+    for mode in [[], ["--stream"]]:
+        assert run("export", values, *args, *mode, "--search", "") == "c1\r\n3\r\n"
+        assert run("export", values, *args, *mode, "--search", "absent") == "c1\r\n"
+        assert run("export", "-", *mode, "--column", "y", data=b"x,y") == "y\r\n"
+    for mode in [[], ["--rescan"]]:
+        output = run("browse", values, *args, *mode, data=b"/tea \n/tea\n/\nq\n")
+        assert ranges(output) == ["Rows 1–4 of 4", "Rows 1–1 of 1", "Rows 1–1 of 1", "Rows 1–4 of 4"]
+        lines = output.splitlines()
+        assert [lines[i - 1] for i, line in enumerate(lines) if line == "Rows 1–1 of 1"] == ["1", "2"]
+
+    reject("view", "-", data=b"\xef\xbb\xbf", message="empty input")
+    reject("export", "-", "--column", "a", data=b"a,a\n1,2", message="ambiguous column")
+    reject("export", "-", "--column", "bad\x1b[31m\nname", data=b"key\n", message="unknown column")
+    reject("export", demo, "--output-format", "json", status=2, message="csv or tsv")
+    reject("export", demo, "--limit", "1", status=2, message="--limit")
+    reject("browse", demo, "--stream", status=2, message="--stream")
+    reject("view", demo, "--offset", "7", message="page offset")
+    assert "Rows 0–0 of 6" in run("view", demo, "--offset", "6")
+    for option, value in [("--limit", "0"), ("--limit", "1001"), ("--offset", "-1"),
+                          ("--offset", "4294967296"), ("--width", "x"), ("--width", "201")]:
+        reject("view", demo, option, value, status=2, message=option)
+print("PASS: 240 CSV/TSV records, format conversion, exact filters, errors, exports and navigation.")
