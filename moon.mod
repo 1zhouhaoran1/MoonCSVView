@@ -6,8 +6,10 @@ readme = "README.md"
 
 license = "Apache-2.0"
 
-description = "Browse, search and export CSV or TSV records using a terminal pager."
+repository = "https://github.com/1zhouhaoran1/MoonCSVView"
 
-keywords = [ "csv", "tsv", "terminal" ]
+description = "Parse, filter and export CSV or TSV in chunks, with a terminal pager for large files."
+
+keywords = [ "csv", "tsv", "terminal", "streaming" ]
 
 preferred_target = "wasm"
