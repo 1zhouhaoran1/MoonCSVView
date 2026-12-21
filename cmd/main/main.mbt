@@ -3,7 +3,7 @@ let usage =
   #|MoonCSVView — browse and filter CSV / TSV records
   #|  view   FILE [OPTIONS]   Print one page and the total match count
   #|  browse FILE [OPTIONS]   Navigate and search interactively
-  #|  export FILE [OPTIONS]   Write the header and all matches to stdout
+  #|  export FILE [OPTIONS]   Write the header and all matches to stdout or a new file
   #|
   #|Input and selection
   #|  --tsv                 Read tab-separated fields (automatic for .tsv)
@@ -20,10 +20,12 @@ let usage =
   #|  --width N             Maximum cell width (4–200, default 28)
   #|  --rescan              Browse only, reread the file on each page
   #|  Commands: n or Enter, p, first, last, g N (row), /TEXT, / (clear), q
+  #|            w PATH saves all matches to a new file, regardless of page
   #|
   #|Export
-  #|  --output-format csv|tsv   Override the input format for output only
-  #|  --stream                  Write batches before the whole input is validated
+  #|  --output PATH             Save to a new file after validation (.csv or .tsv)
+  #|  --output-format csv|tsv   Override the output format, including file extensions
+  #|  --stream                  Write batches to stdout before validation completes
   #|
   #|For view and export, use '-' as FILE to read UTF-8 from stdin.
 
@@ -35,6 +37,8 @@ async fn run(args : ArrayView[String]) -> Unit {
       let opts = parse_options(command, path, tail)
       match opts.action {
         View | Export(..) => ignore(scan_file(path, opts))
+        Save(target, delimiter~) =>
+          ignore(save_matches(path, opts, target, delimiter, None))
         Browse(rescan=true) => browse(path, opts, None)
         Browse(rescan=false) => {
           let records = @csvview.parse(

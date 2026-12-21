@@ -3,6 +3,7 @@ priv enum Action {
   View
   Browse(rescan~ : Bool)
   Export(delimiter~ : Char, stream~ : Bool)
+  Save(String, delimiter~ : Char)
 }
 
 ///|
@@ -36,6 +37,18 @@ fn decimal(value : StringView) -> Int32? {
 }
 
 ///|
+fn file_delimiter(path : String, fallback : Char) -> Char {
+  let name = path.to_lower()
+  if name.has_suffix(".csv") {
+    ','
+  } else if name.has_suffix(".tsv") {
+    '\t'
+  } else {
+    fallback
+  }
+}
+
+///|
 fn parse_options(
   command : String,
   path : String,
@@ -46,7 +59,8 @@ fn parse_options(
   }
   let mut options = tail
   let mut tsv = path.to_lower().has_suffix(".tsv")
-  let mut output = None
+  let mut output_format = None
+  let mut target = None
   let mut header = true
   let mut stream = false
   let mut rescan = false
@@ -68,8 +82,17 @@ fn parse_options(
         stream = true
         options = rest
       }
+      ["--output", filename, .. rest] if command == "export" => {
+        guard target is None &&
+          !filename.trim().is_empty() &&
+          !filename.has_prefix("--") else {
+          raise UsageError("--output expects a single file path")
+        }
+        target = Some(filename)
+        options = rest
+      }
       ["--output-format", format, .. rest] if command == "export" => {
-        output = match format {
+        output_format = match format {
           "csv" => Some(',')
           "tsv" => Some('\t')
           _ => raise UsageError("--output-format expects csv or tsv")
@@ -135,7 +158,16 @@ fn parse_options(
   let action = match command {
     "view" => View
     "browse" => Browse(rescan~)
-    "export" => Export(delimiter=output.unwrap_or(delimiter), stream~)
+    "export" =>
+      match target {
+        None | Some("-") =>
+          Export(delimiter=output_format.unwrap_or(delimiter), stream~)
+        Some(name) =>
+          Save(
+            name,
+            delimiter=output_format.unwrap_or(file_delimiter(name, delimiter)),
+          )
+      }
     _ => raise UsageError("unknown command: \{command}")
   }
   {

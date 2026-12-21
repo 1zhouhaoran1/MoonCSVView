@@ -1,18 +1,33 @@
 ///|
-async fn scan_file(path : String, opts : ScanOptions) -> Int32 {
+async fn scan_file(
+  path : String,
+  opts : ScanOptions,
+  writer~ : @io.Utf8Writer = @stdio.stdout.text,
+) -> Int32 {
   if path == "-" {
-    scan(@stdio.stdin.text, opts)
+    scan(@stdio.stdin.text, opts, writer)
   } else {
     let file = @fs.open(path, mode=ReadOnly)
     defer file.close()
-    scan(@io.Utf8Reader(file), opts)
+    // Prime a reusable file buffer instead of issuing a read per ~1 KiB.
+    // A short final block remains buffered on UnexpectedEof. Leave stdin alone
+    // so a streaming pipeline can emit results before a full block arrives.
+    ignore(file.peek_at_least(64 * 1024)) catch {
+      @io.UnexpectedEof => ()
+      err => raise err
+    }
+    scan(@io.Utf8Reader(file), opts, writer)
   }
 }
 
 ///|
 /// Pages retain just the requested window. A validated export buffers encoded
 /// matches until EOF, whereas a streaming export writes each batch immediately.
-async fn scan(reader : @io.Utf8Reader, opts : ScanOptions) -> Int32 {
+async fn scan(
+  reader : @io.Utf8Reader,
+  opts : ScanOptions,
+  writer : @io.Utf8Writer,
+) -> Int32 {
   let limit = match opts.action {
     Export(..) => None
     _ => Some(opts.limit)
@@ -46,7 +61,7 @@ async fn scan(reader : @io.Utf8Reader, opts : ScanOptions) -> Int32 {
         if !rows.is_empty() {
           let batch = @csvview.encode(rows, delimiter~)
           if stream {
-            @stdio.stdout.text.write(batch)
+            writer.write(batch)
           } else {
             buffered.push(batch)
           }
@@ -62,7 +77,7 @@ async fn scan(reader : @io.Utf8Reader, opts : ScanOptions) -> Int32 {
   match opts.action {
     Export(..) =>
       for batch in buffered {
-        @stdio.stdout.text.write(batch)
+        writer.write(batch)
       }
     _ => {
       guard scanner.header() is Some(names) else { raise @csvview.EmptyInput }

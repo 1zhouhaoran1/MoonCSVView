@@ -35,7 +35,9 @@ async fn browse(
       }
     }
     while true {
-      @stdio.stderr.text.write("[n]ext [p]rev first last g ROW /find [q]uit > ")
+      @stdio.stderr.text.write(
+        "[n]ext [p]rev first last g ROW /find w PATH [q]uit > ",
+      )
       guard @stdio.stdin.text.read_line() is Some(line) else { return }
       if line.strip_prefix("/") is Some(term) {
         search = if term.is_empty() { None } else { Some(term.to_owned()) }
@@ -45,6 +47,23 @@ async fn browse(
       }
       match line.trim().to_owned() {
         "q" | "quit" => return
+        cmd if cmd.has_prefix("w ") => {
+          let target = cmd[2:].trim().to_owned()
+          try
+            save_matches(
+              path,
+              { ..opts, search, },
+              target,
+              file_delimiter(target, opts.delimiter),
+              cache,
+            )
+          catch {
+            err => @stdio.stderr.text.write(diagnostic("save failed: \{err}"))
+          } noraise {
+            count => @stdio.stderr.text.write("Saved \{count} rows\n")
+          }
+          continue
+        }
         "n" | "" => if total - offset > opts.limit { offset += opts.limit }
         "p" => offset = (offset - opts.limit).max(0)
         "first" => offset = 0

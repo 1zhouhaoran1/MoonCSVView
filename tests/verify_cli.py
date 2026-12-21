@@ -8,6 +8,7 @@ from pathlib import Path
 import random
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 arguments = argparse.ArgumentParser(description=__doc__)
@@ -90,6 +91,22 @@ with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
     csv.writer(target).writerows([["id", "value"], ["first", long_value], ["last","tail"]])
     content = target.getvalue().encode()
     assert run("export", "-", "--stream", data=content).encode() == content
+    large = Path(temp) / "跨块.csv"
+    large.write_bytes(content)
+    assert invoke("export", large).stdout == content
+    assert invoke("export", large, "--stream").stdout == content
+    # Exercise multi-byte UTF-8 across file buffers as well as many small rows.
+    large_rows = [["id", "value"]] + [[str(i), f"📷杭州 {i},\t\"a\""] for i in range(10000)]
+    with large.open("w", encoding="utf-8-sig", newline="") as output:
+        csv.writer(output).writerows(large_rows)
+    assert records(run("export", large, "--stream")) == large_rows
+    last_page = run("view", large, "--limit", "3", "--offset", "9999", "--column", "id")
+    assert last_page.splitlines()[-2:] == ["9999", "Rows 10000–10000 of 10000"]
+    for mode in [[], ["--rescan"]]:
+        copy = Path(temp) / ("copy-rescan.csv" if mode else "copy-cached.csv")
+        session = invoke("browse", large, "--limit", "1", *mode, data=f"last\nw {copy}\nq\n".encode())
+        assert b"Saved 10000 rows" in session.stderr
+        assert copy.read_bytes() == large.read_bytes()[3:]
     view = run("view", "-", "--offset", "1", "--limit", "1", data=content)
     assert "tail" in view and "Rows 2–2 of 2" in view and "first" not in view
     for bad, reason in [(b"invalid\n", "record 4: expected 2 columns, found 1"),
@@ -122,6 +139,50 @@ with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
                "--column", "name", "--column", "score", "--output-format", "csv") == (
         "name,score\r\nAda,96\r\n林,91\r\n")
 
+    # Save all filtered rows even if the browser is on the second page.
+    expected = invoke("export", demo, *delivery, "--output-format", "tsv").stdout
+    output_file = Path(temp) / "杭州 清单.tsv"
+    assert run("export", demo, *delivery, "--output", output_file) == ""
+    assert output_file.read_bytes() == expected
+    reject("export", demo, "--output", output_file, message="already exists")
+    assert output_file.read_bytes() == expected
+    for mode in [[], ["--rescan"]]:
+        saved = Path(temp) / ("rescan.tsv" if mode else "cached.tsv")
+        actions = f"/杭州\nn\nw {output_file}\nw {saved}\nq\n".encode()
+        session = invoke("browse", demo, *mode, "--limit", "1", "--width", "4",
+                         "--in", "city", "--exact", "--column", "order", "--column", "note", data=actions)
+        assert b"already exists" in session.stderr and b"Saved 2 rows" in session.stderr
+        assert ranges(session.stdout.decode()) == ["Rows 1–1 of 6", "Rows 1–1 of 2", "Rows 2–2 of 2"]
+        assert saved.read_bytes() == expected and output_file.read_bytes() == expected
+
+    # A file export can stream to disk without exposing a malformed prefix.
+    target = Path(temp) / "new.tsv"
+    staging = Path(str(target) + ".csvview.part")
+    reject("export", "-", "--stream", "--output", target, data=content + b'4,"bad', message="record 4")
+    assert not target.exists() and not staging.exists()
+    assert run("export", "-", "--output-format", "csv", "--output", target, data=content) == ""
+    assert target.read_bytes() == content and not staging.exists()
+    assert not list(Path(temp).glob("*.csvview.part"))
+    blocked = Path(temp) / "busy.csv"
+    part = Path(str(blocked) + ".csvview.part")
+    part.write_bytes(b"another job")
+    reject("export", demo, "--output", blocked, message="already exists")
+    assert part.read_bytes() == b"another job" and not blocked.exists()
+
+    # Simulate a second writer creating the destination while stdin is open.
+    competing = Path(temp) / "competing.csv"
+    staging = Path(str(competing) + ".csvview.part")
+    with subprocess.Popen([*CLI, "export", "-", "--output", competing], cwd=ROOT,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        deadline = time.monotonic() + 15
+        while not staging.exists() and child.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        started = staging.exists()
+        competing.write_bytes(b"do not replace")
+        out, err = child.communicate(b"header\nrow\n", timeout=15)
+        assert started and child.returncode == 1 and not out, (started, child.returncode, err)
+    assert competing.read_bytes() == b"do not replace" and not staging.exists()
+
     jumps = b"last\ng 3\ng 0\ng 7\ng bad\nfirst\n/tea\nlast\n/absent\nlast\n/\ng 6\nq\n"
     cached = invoke(*filtered, "--exact", data=jumps)
     rescanned = invoke(*filtered, "--rescan", "--exact", data=jumps)
@@ -149,6 +210,8 @@ with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
     reject("export", "-", "--column", "a", data=b"a,a\n1,2", message="ambiguous column")
     reject("export", "-", "--column", "bad\x1b[31m\nname", data=b"key\n", message="unknown column")
     reject("export", demo, "--output-format", "json", status=2, message="csv or tsv")
+    reject("export", demo, "--output", "--stream", status=2, message="--output")
+    reject("view", demo, "--output", output_file, status=2, message="--output")
     reject("export", demo, "--limit", "1", status=2, message="--limit")
     reject("browse", demo, "--stream", status=2, message="--stream")
     reject("view", demo, "--offset", "7", message="page offset")
@@ -156,4 +219,4 @@ with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
     for option, value in [("--limit", "0"), ("--limit", "1001"), ("--offset", "-1"),
                           ("--offset", "4294967296"), ("--width", "x"), ("--width", "201")]:
         reject("view", demo, option, value, status=2, message=option)
-print("PASS: 240 CSV/TSV records, format conversion, exact filters, errors, exports and navigation.")
+print("PASS: 240 randomized CSV/TSV records, 10,000-row file, filters, navigation and safe exports.")
