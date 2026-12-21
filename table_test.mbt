@@ -79,3 +79,14 @@ test "rendering a retained window is identical to slicing a whole table" {
     (Some(@csvview.window(["id"], [["x"]], 2, 2)) catch { _ => None }) is None,
   )
 }
+
+///|
+test "empty windows at EOF have no visible row range" {
+  let data = @csvview.table([["id"], ["one"], ["two"]])
+  assert_true(@csvview.page(data, offset=2).has_suffix("Rows 0–0 of 2"))
+  data.rows[1].push("extra")
+  assert_true(
+    csv_problem(() => @csvview.export_table(data))
+    is Some(@csvview.WidthMismatch(record=3, expected=1, actual=2)),
+  )
+}

@@ -2,35 +2,55 @@
 package "1zhouhaoran1/csvview"
 
 // Values
-pub fn encode(Array[Array[String]], delimiter? : Char) -> String raise
+pub fn encode(Array[Array[String]], delimiter? : Char) -> String raise CsvError
 
-pub fn export_table(Table, delimiter? : Char) -> String raise
+pub fn export_table(Table, delimiter? : Char) -> String raise CsvError
 
-pub fn page(Table, offset? : Int32, limit? : Int32, max_width? : Int32) -> String raise
+pub fn page(Table, offset? : Int32, limit? : Int32, max_width? : Int32) -> String raise CsvError
 
-pub fn parse(String, delimiter? : Char) -> Array[Array[String]] raise
+pub fn parse(String, delimiter? : Char) -> Array[Array[String]] raise CsvError
 
-pub fn select(Table, columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool) -> Table raise
+pub fn select(Table, columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool, exact? : Bool) -> Table raise CsvError
 
-pub fn selector(Array[String], columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool) -> Selector raise
+pub fn selector(Array[String], columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool, exact? : Bool) -> Selector raise CsvError
 
-pub fn table(Array[Array[String]], header? : Bool) -> Table raise
+pub fn table(Array[Array[String]], header? : Bool) -> Table raise CsvError
 
-pub fn window(Array[String], ArrayView[Array[String]], Int32, Int32, max_width? : Int32) -> String raise
+pub fn window(Array[String], ArrayView[Array[String]], Int32, Int32, max_width? : Int32) -> String raise CsvError
 
 // Errors
+pub(all) suberror CsvError {
+  InvalidDelimiter
+  EmptyRecord
+  EmptyInput
+  Closed
+  InvalidQuote(record~ : Int32, column~ : Int32, reason~ : String)
+  WidthMismatch(record~ : Int32, expected~ : Int32, actual~ : Int32)
+  UnknownColumn(String)
+  AmbiguousColumn(String)
+  InvalidPage(String)
+}
+pub impl Show for CsvError
 
 // Types and methods
 type Decoder
-pub fn Decoder::Decoder(delimiter? : Char) -> Self raise
-pub fn Decoder::feed(Self, String) -> Array[Array[String]] raise
-pub fn Decoder::finish(Self) -> Array[Array[String]] raise
+pub fn Decoder::Decoder(delimiter? : Char) -> Self raise CsvError
+pub fn Decoder::feed(Self, String) -> Array[Array[String]] raise CsvError
+pub fn Decoder::finish(Self) -> Array[Array[String]] raise CsvError
+
+type Scanner
+pub fn Scanner::Scanner(delimiter? : Char, header? : Bool, columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool, exact? : Bool, offset? : Int32, limit? : Int32) -> Self raise CsvError
+pub fn Scanner::feed(Self, String) -> Array[Array[String]] raise CsvError
+pub fn Scanner::finish(Self) -> Array[Array[String]] raise CsvError
+pub fn Scanner::header(Self) -> Array[String]?
+pub fn Scanner::matched(Self) -> Int32
 
 pub struct Selector {
   header : Array[String]
   // private fields
 }
-pub fn Selector::project(Self, Array[String], Int32) -> Array[String]? raise
+pub fn Selector::matches(Self, Array[String], Int32) -> Bool raise CsvError
+pub fn Selector::project(Self, Array[String], Int32) -> Array[String]? raise CsvError
 
 pub struct Table {
   header : Array[String]

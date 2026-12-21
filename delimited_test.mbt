@@ -29,3 +29,18 @@ test "quotes have to open and close at a field boundary" {
     assert_true((Some(@csvview.parse(bad)) catch { _ => None }) is None)
   }
 }
+
+///|
+test "preserve BOM data and empty single cells across encode and decode" {
+  let rows = [["\uFEFFkey"], [""], ["\uFEFF"], ["\r\n"], ["a\"b"]]
+  assert_eq(@csvview.parse(@csvview.encode(rows)), rows)
+  for delimiter in ['\uFEFF', '\u0000', '\n', '\r', '"'] {
+    assert_true(
+      csv_problem(() => @csvview.encode(rows, delimiter~))
+      is Some(@csvview.InvalidDelimiter),
+    )
+  }
+  assert_true(
+    csv_problem(() => @csvview.encode([[]])) is Some(@csvview.EmptyRecord),
+  )
+}

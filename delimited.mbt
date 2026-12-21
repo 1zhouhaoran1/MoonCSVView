@@ -7,12 +7,13 @@ priv enum State {
 }
 
 ///|
-fn valid_separator(delimiter : Char) -> Unit raise {
+fn valid_separator(delimiter : Char) -> Unit raise CsvError {
   guard delimiter != '"' &&
     delimiter != '\n' &&
     delimiter != '\r' &&
+    delimiter != '\uFEFF' &&
     delimiter != '\u0000' else {
-    fail("the delimiter cannot be a quote, NUL, CR or LF")
+    raise InvalidDelimiter
   }
 }
 
@@ -31,7 +32,7 @@ struct Decoder {
 }
 
 ///|
-pub fn Decoder::Decoder(delimiter~ : Char = ',') -> Decoder raise {
+pub fn Decoder::Decoder(delimiter~ : Char = ',') -> Decoder raise CsvError {
   valid_separator(delimiter)
   {
     delimiter,
@@ -47,8 +48,10 @@ pub fn Decoder::Decoder(delimiter~ : Char = ',') -> Decoder raise {
 
 ///|
 fn Decoder::field(self : Decoder) -> Unit {
-  self.row.push(self.cell.to_string())
-  self.cell.reset(keep_capacity=true)
+  let value = self.cell.to_string()
+  self.row.push(value)
+  // A single oversized note should not pin its buffer for the entire file.
+  self.cell.reset(keep_capacity=value.length() <= 65536)
   self.state = Start
 }
 
@@ -61,8 +64,8 @@ fn Decoder::emit(self : Decoder, records : Array[Array[String]]) -> Unit {
 }
 
 ///|
-fn Decoder::problem(self : Decoder, info : String) -> String {
-  "record \{self.count+1}, column \{self.row.length()+1}: \{info}"
+fn Decoder::problem(self : Decoder, reason : String) -> CsvError {
+  InvalidQuote(record=self.count + 1, column=self.row.length() + 1, reason~)
 }
 
 ///|
@@ -71,8 +74,8 @@ fn Decoder::problem(self : Decoder, info : String) -> String {
 pub fn Decoder::feed(
   self : Decoder,
   chunk : String,
-) -> Array[Array[String]] raise {
-  guard !self.closed else { fail("decoder is closed") }
+) -> Array[Array[String]] raise CsvError {
+  guard !self.closed else { raise Closed }
   self.closed = true
   let records = []
   for ch in chunk {
@@ -100,11 +103,11 @@ pub fn Decoder::feed(
       self.emit(records)
       self.cr = ch == '\r'
     } else if self.state is Closed {
-      guard ch == '"' else { fail(self.problem("data after closing quote")) }
+      guard ch == '"' else { raise self.problem("data after closing quote") }
       self.cell.write_char(ch)
       self.state = Quoted
     } else if ch == '"' {
-      guard self.state is Start else { fail(self.problem("stray quote")) }
+      guard self.state is Start else { raise self.problem("stray quote") }
       self.state = Quoted
     } else {
       self.cell.write_char(ch)
@@ -117,11 +120,11 @@ pub fn Decoder::feed(
 
 ///|
 /// Finish once. A trailing newline does not imply another empty record.
-pub fn Decoder::finish(self : Decoder) -> Array[Array[String]] raise {
-  guard !self.closed else { fail("decoder is closed") }
+pub fn Decoder::finish(self : Decoder) -> Array[Array[String]] raise CsvError {
+  guard !self.closed else { raise Closed }
   self.closed = true
   if self.state is Quoted {
-    fail(self.problem("unterminated quote"))
+    raise self.problem("unterminated quote")
   }
   let records = []
   if !self.row.is_empty() || !(self.state is Start) {
@@ -135,7 +138,7 @@ pub fn Decoder::finish(self : Decoder) -> Array[Array[String]] raise {
 pub fn parse(
   input : String,
   delimiter~ : Char = ',',
-) -> Array[Array[String]] raise {
+) -> Array[Array[String]] raise CsvError {
   let decoder = Decoder(delimiter~)
   let records = decoder.feed(input)
   records.append(decoder.finish())
@@ -143,15 +146,17 @@ pub fn parse(
 }
 
 ///|
+/// Encode records with CRLF line endings. Quotes preserve delimiters, newlines,
+/// leading BOM characters and single empty fields on a round trip.
 pub fn encode(
   records : Array[Array[String]],
   delimiter~ : Char = ',',
-) -> String raise {
+) -> String raise CsvError {
   valid_separator(delimiter)
   let marker = String::from_array([delimiter])
   let body = StringBuilder()
   for row in records {
-    guard !row.is_empty() else { fail("cannot represent a zero-column record") }
+    guard !row.is_empty() else { raise EmptyRecord }
     for i, cell in row {
       if i > 0 {
         body.write_string(marker)

@@ -5,27 +5,38 @@ pub struct Table {
 }
 
 ///|
+fn names_for(first : Array[String], header : Bool) -> Array[String] {
+  if header {
+    first
+  } else {
+    Array::makei(first.length(), i => "c\{i+1}")
+  }
+}
+
+///|
+fn check_width(
+  record : Int32,
+  expected : Int32,
+  actual : Int32,
+) -> Unit raise CsvError {
+  guard actual == expected else {
+    raise WidthMismatch(record~, expected~, actual~)
+  }
+}
+
+///|
 /// Validate a rectangular table. When header is false, columns are named c1, c2, ...
 pub fn table(
   records : Array[Array[String]],
   header~ : Bool = true,
-) -> Table raise {
-  guard !records.is_empty() && !records[0].is_empty() else {
-    fail("empty input")
-  }
+) -> Table raise CsvError {
+  guard !records.is_empty() && !records[0].is_empty() else { raise EmptyInput }
   let width = records[0].length()
-  let names = if header {
-    records[0]
-  } else {
-    Array::makei(width, i => "c\{i+1}")
-  }
   for i, row in records {
-    guard row.length() == width else {
-      fail("record \{i+1}: expected \{width} columns, found \{row.length()}")
-    }
+    check_width(i + 1, width, row.length())
   }
   {
-    header: names,
+    header: names_for(records[0], header),
     rows: if header {
       records[1:].to_owned()
     } else {
@@ -35,15 +46,15 @@ pub fn table(
 }
 
 ///|
-fn index_of(header : Array[String], name : String) -> Int32 raise {
+fn index_of(header : Array[String], name : String) -> Int32 raise CsvError {
   let mut index = -1
   for i, column in header {
     if column == name {
-      guard index < 0 else { fail("ambiguous column: \{name}") }
+      guard index < 0 else { raise AmbiguousColumn(name) }
       index = i
     }
   }
-  guard index >= 0 else { fail("unknown column: \{name}") }
+  guard index >= 0 else { raise UnknownColumn(name) }
   index
 }
 
@@ -54,25 +65,33 @@ pub struct Selector {
   priv size : Int32
   priv indexes : Array[Int32]
   priv position : Int32?
-  priv needle : String
+  priv needle : String?
   priv ignore_case : Bool
+  priv exact : Bool
 }
 
 ///|
+/// Match a substring by default, or an entire field with exact=true. An
+/// omitted search matches every row. An exact empty search finds empty cells.
 pub fn selector(
   header : Array[String],
   columns~ : Array[String] = [],
-  search~ : String = "",
+  search? : String,
   scope? : String,
   ignore_case~ : Bool = false,
-) -> Selector raise {
-  guard !header.is_empty() else { fail("empty header") }
+  exact~ : Bool = false,
+) -> Selector raise CsvError {
+  guard !header.is_empty() else { raise EmptyInput }
   let indexes = columns.map(name => index_of(header, name))
   let position = match scope {
     Some(field) => Some(index_of(header, field))
     None => None
   }
-  let needle = if ignore_case { search.to_lower() } else { search }
+  let needle = match search {
+    Some("") if !exact => None
+    Some(text) if ignore_case => Some(text.to_lower())
+    _ => search
+  }
   {
     header: if columns.is_empty() {
       header.copy()
@@ -84,46 +103,55 @@ pub fn selector(
     position,
     needle,
     ignore_case,
+    exact,
   }
 }
 
 ///|
-/// Check the width of every record, including those that the filter drops.
+/// Check the width even when the filter rejects a row. A caller counting
+/// matches can use this without allocating a projected row.
+pub fn Selector::matches(
+  self : Selector,
+  row : Array[String],
+  record : Int32,
+) -> Bool raise CsvError {
+  check_width(record, self.size, row.length())
+  guard self.needle is Some(needle) else { return true }
+  fn test_field(value : String) -> Bool {
+    let text = if self.ignore_case { value.to_lower() } else { value }
+    if self.exact {
+      text == needle
+    } else {
+      text.contains(needle)
+    }
+  }
+  match self.position {
+    Some(i) => test_field(row[i])
+    None => row.any(test_field)
+  }
+}
+
+///|
+fn Selector::cells(self : Selector, row : Array[String]) -> Array[String] {
+  if self.indexes.is_empty() {
+    row
+  } else {
+    self.indexes.map(i => row[i])
+  }
+}
+
+///|
+/// Validate and filter the original row, then return only the requested cells.
 pub fn Selector::project(
   self : Selector,
   row : Array[String],
   record : Int32,
-) -> Array[String]? raise {
-  guard row.length() == self.size else {
-    fail(
-      "record \{record}: expected \{self.size} columns, found \{row.length()}",
-    )
-  }
-  fn matches(value : String) -> Bool {
-    if self.ignore_case {
-      value.to_lower().contains(self.needle)
-    } else {
-      value.contains(self.needle)
-    }
-  }
-  let found = if self.needle.is_empty() {
-    true
+) -> Array[String]? raise CsvError {
+  if self.matches(row, record) {
+    Some(self.cells(row))
   } else {
-    match self.position {
-      Some(i) => matches(row[i])
-      None => row.any(matches)
-    }
+    None
   }
-  if !found {
-    return None
-  }
-  Some(
-    if self.indexes.is_empty() {
-      row
-    } else {
-      self.indexes.map(i => row[i])
-    },
-  )
 }
 
 ///|
@@ -131,11 +159,19 @@ pub fn Selector::project(
 pub fn select(
   data : Table,
   columns~ : Array[String] = [],
-  search~ : String = "",
+  search? : String,
   scope? : String,
   ignore_case~ : Bool = false,
-) -> Table raise {
-  let plan = selector(data.header, columns~, search~, scope?, ignore_case~)
+  exact~ : Bool = false,
+) -> Table raise CsvError {
+  let plan = selector(
+    data.header,
+    columns~,
+    search?,
+    scope?,
+    ignore_case~,
+    exact~,
+  )
   let selected = []
   for i, row in data.rows {
     if plan.project(row, i + 2) is Some(result) {
@@ -146,9 +182,14 @@ pub fn select(
 }
 
 ///|
-pub fn export_table(data : Table, delimiter~ : Char = ',') -> String raise {
+/// Write the header followed by all rows, preserving the selected column order.
+pub fn export_table(
+  data : Table,
+  delimiter~ : Char = ',',
+) -> String raise CsvError {
   let records = [data.header]
-  for row in data.rows {
+  for i, row in data.rows {
+    check_width(i + 2, data.header.length(), row.length())
     records.push(row)
   }
   encode(records, delimiter~)
@@ -209,12 +250,12 @@ pub fn page(
   offset~ : Int32 = 0,
   limit~ : Int32 = 20,
   max_width~ : Int32 = 28,
-) -> String raise {
+) -> String raise CsvError {
   guard offset >= 0 && offset <= data.rows.length() else {
-    fail("page offset out of range")
+    raise InvalidPage("page offset out of range")
   }
   guard limit >= 1 && limit <= 1000 && max_width >= 4 && max_width <= 200 else {
-    fail("limit must be 1–1000 and width 4–200")
+    raise InvalidPage("limit must be 1–1000 and width 4–200")
   }
   let stop = offset + (data.rows.length() - offset).min(limit)
   window(
@@ -234,12 +275,12 @@ pub fn window(
   offset : Int32,
   total : Int32,
   max_width~ : Int32 = 28,
-) -> String raise {
+) -> String raise CsvError {
   guard offset >= 0 && offset <= total && rows.length() <= total - offset else {
-    fail("page offset out of range")
+    raise InvalidPage("page offset out of range")
   }
   guard max_width >= 4 && max_width <= 200 && rows.length() <= 1000 else {
-    fail("invalid page dimensions")
+    raise InvalidPage("invalid page dimensions")
   }
   let stop = offset + rows.length()
   let widths = Array::make(header.length(), 0)
@@ -247,7 +288,7 @@ pub fn window(
   for i in -1..<(stop - offset) {
     let row = if i < 0 { header } else { rows[i] }
     guard row.length() == widths.length() else {
-      fail("inconsistent page width")
+      raise InvalidPage("inconsistent page width")
     }
     let cells = []
     for j, cell in row {
@@ -269,7 +310,10 @@ pub fn window(
       lines.push(widths.map(n => "-".repeat(n.max(1))).join("-+-"))
     }
   }
-  let first = if offset == stop { 0 } else { offset + 1 }
-  lines.push("Rows \{first}–\{stop} of \{total}")
+  if rows.is_empty() {
+    lines.push("Rows 0–0 of \{total}")
+  } else {
+    lines.push("Rows \{offset+1}–\{stop} of \{total}")
+  }
   lines.join("\n")
 }
