@@ -41,11 +41,13 @@ let usage =
   #|  --stream                  Write batches to stdout before validation completes
   #|
   #|For view, count and export, use '-' as FILE to read UTF-8 from stdin.
+  #|Use --version to print the MoonCSVView version.
 
 ///|
 async fn run(args : ArrayView[String]) -> Unit {
   match args {
     [] | ["--help"] | ["-h"] | ["help"] => println(usage)
+    ["--version"] | ["-V"] => println("MoonCSVView 0.2.0")
     [command, path, .. tail] => {
       let opts = parse_options(command, path, tail)
       match opts.action {

@@ -9,6 +9,7 @@ import io
 import operator
 from pathlib import Path
 import random
+import re
 import subprocess
 import tempfile
 import time
@@ -170,6 +171,11 @@ def verify_interactive_filters(folder):
 
 if not BINARY.is_file():
     raise SystemExit(f"Build the selected CLI first. Missing file {BINARY}")
+
+manifest = (ROOT / "moon.mod").read_text(encoding="utf-8")
+version = re.search(r'^version\s*=\s*"([^"]+)"', manifest, re.MULTILINE).group(1)
+assert run("--version").strip() == f"MoonCSVView {version}"
+assert "--where" in run("--help")
 
 
 rng = random.Random(37)
