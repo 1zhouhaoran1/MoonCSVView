@@ -29,7 +29,10 @@ async fn scan(
   writer : @io.Utf8Writer,
 ) -> Int32 {
   let limit = match opts.action {
-    Export(..) => None
+    Export(..) | CountBy(..) => None
+    // The first matching row is discarded with its batch. Skip all later
+    // projections while still validating and counting through EOF.
+    Count => Some(1)
     _ => Some(opts.limit)
   }
   let scanner = @csvview.Scanner(
@@ -38,6 +41,8 @@ async fn scan(
     columns=opts.columns,
     search?=opts.search,
     scope?=opts.scope,
+    filters=opts.filters,
+    record_column?=opts.record_column,
     ignore_case=opts.ignore_case,
     exact=opts.exact,
     offset=opts.offset,
@@ -45,6 +50,7 @@ async fn scan(
   )
   let kept = []
   let buffered = []
+  let groups : Map[Array[String], Int32] = Map([])
   let mut need_header = true
   while true {
     let part = reader.read()
@@ -53,6 +59,11 @@ async fn scan(
       None => scanner.finish()
     }
     match opts.action {
+      Count => ()
+      CountBy(..) =>
+        for row in rows {
+          groups[row] = groups.get_or_default(row, 0) + 1
+        }
       Export(delimiter~, stream~) => {
         if need_header && scanner.header() is Some(names) {
           rows.insert(0, names)
@@ -75,6 +86,8 @@ async fn scan(
   }
   let total = scanner.matched()
   match opts.action {
+    Count => println(total)
+    CountBy(delimiter~) => write_counts(writer, opts.columns, groups, delimiter)
     Export(..) =>
       for batch in buffered {
         writer.write(batch)
@@ -87,4 +100,34 @@ async fn scan(
     }
   }
   total
+}
+
+///|
+/// Defer all output until validation succeeds. Map iteration preserves the
+/// first sighting of each tuple. Never mutate a key while it's in the map.
+async fn write_counts(
+  writer : @io.Utf8Writer,
+  columns : Array[String],
+  groups : Map[Array[String], Int32],
+  delimiter : Char,
+) -> Unit {
+  let header = columns.copy()
+  let mut label = "count"
+  while header.contains(label) {
+    label += "_"
+  }
+  header.push(label)
+  let batch = [header]
+  for key, count in groups {
+    let row = key.copy()
+    row.push(count.to_string())
+    batch.push(row)
+    if batch.length() == 256 {
+      writer.write(@csvview.encode(batch, delimiter~))
+      batch.clear()
+    }
+  }
+  if !batch.is_empty() {
+    writer.write(@csvview.encode(batch, delimiter~))
+  }
 }

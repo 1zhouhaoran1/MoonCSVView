@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import csv
+from decimal import Decimal
 import io
+import operator
 from pathlib import Path
 import random
 import subprocess
@@ -55,6 +58,88 @@ def ranges(text):
     return [line for line in text.splitlines() if line.startswith("Rows ")]
 
 
+def encoded(rows, delimiter=","):
+    stream = io.StringIO(newline="")
+    csv.writer(stream, delimiter=delimiter).writerows(rows)
+    return stream.getvalue().encode("utf-8")
+
+
+def verify_decimal_filters():
+    # Include numbers that round to the same float and negative values close to zero.
+    rng = random.Random(42)
+    thresholds = ["-0.5", "0", ".003", "9007199254740993", "9007199254740993.0000000000001"]
+    values = [*thresholds, "9007199254740992", "-.49", ".03", "+.0030", "  -00. ", "0." + "0" * 300 + "1"]
+    for _ in range(500):
+        whole = rng.randrange(10 ** rng.randrange(1, 30))
+        fraction = str(rng.randrange(10 ** 18)).zfill(18)
+        values.append(f"{rng.choice(['-', '+', ''])}00{whole}.{fraction}0")
+    rows = [[str(i), v] for i, v in enumerate(values)]
+    data = encoded([["id", "amount"], *rows, ["missing", ""], ["other", "N/A"], ["exp", "1e3"]])
+    for name, compare in [("ge", operator.ge), ("le", operator.le), ("lt", operator.lt), ("gt", operator.gt)]:
+        for bound in thresholds:
+            args = ["--where", "amount", name, bound, "--column", "id", "--record-column", "src"]
+            expected = [["src", "id"]] + [
+                [str(i + 2), key] for i, (key, v) in enumerate(rows) if compare(Decimal(v), Decimal(bound))]
+            assert records(run("export", "-", *args, "--stream", data=data)) == expected, (name, bound)
+    reject("count", "-", "--where", "amount", "lt", "NaN", status=2, message="decimal threshold")
+    reject("count", "-", "--where", "id", "like", "1", status=2, message="operator")
+    reject("count", "-", "--where", "amount", "gt", status=2, message="NAME OP VALUE")
+
+
+def verify_counts():
+    # Keep tuple boundaries, embedded record delimiters and insertion order
+    # across many reader batches and multiple groups of 256 output rows.
+    keys = [("a,b", "c"), ("a", "b,c"), ("", "x"), ("a\tb", "x\ny"), ('"', "\r\n")]
+    keys += [(str(i), "城" * 8) for i in range(800)]
+    rows = [[a, b, str(i % 4)] for i, (a, b) in enumerate(keys * 5)]
+    counts = Counter((b, a) for a, b, n in rows if int(n) >= 2)
+    data = encoded([["count", "b", "n"], *rows])
+    common = ["count", "-", "--where", "n", "ge", "2"]
+    assert run(*common, data=data).strip() == str(sum(counts.values()))
+    args = [*common, "--by", "b", "--by", "count", "--output-format", "tsv"]
+    grouped = records(run(*args, data=data), "\t")
+    assert grouped == [["b", "count", "count_"]] + [[b, a, str(n)] for (b, a), n in counts.items()]
+    reject(*args, data=data + b"wrong\n", message="expected 3 columns")
+    reject(*common, data=data + b'bad,"x', message="unterminated quote")
+    assert run("count", "-", data=b"id\n").strip() == "0"
+    assert run("count", "-", "--by", "id", data=b"id\n") == "id,count\r\n"
+    assert run("count", "-", "--no-header", "--by", "c2", "--tsv", data=b"1\tx\n2\ty\n3\tx") == (
+        "c2\tcount\r\nx\t2\r\ny\t1\r\n")
+    assert run("count", "examples/scores.tsv", "--where", "score", "ge", "91",
+               "--where", "score", "lt", "96", "--by", "subject") == "subject\tcount\r\nmath\t1\r\n"
+    reject("count", "-", "--by", "a", "--by", "a", data=data, status=2, message="duplicate")
+    reject("count", "-", "--by", "missing", data=data, message="unknown column")
+    reject("count", "-", "--limit", "2", data=data, status=2, message="--limit")
+
+
+def verify_combined_selection(folder):
+    source = "examples/orders.csv"
+    filters = ["--where", "city", "eq", "杭州", "--where", "order", "prefix", "a1",
+               "--where", "item", "ne", "Coffee", "--ignore-case", "--in", "note"]
+    columns = ["--column", "order", "--record-column", "src"]
+    expected = "src,order\r\n2,A101\r\n4,A103\r\n"
+    assert run("count", source, *filters).strip() == "2"
+    assert run("export", source, *filters, *columns) == expected
+    assert run("export", source, *filters, *columns, "--stream") == expected
+    assert run("export", source, *filters, *columns, "--where", "item", "suffix", "en",
+               "--where", "note", "contains", "INK") == "src,order\r\n4,A103\r\n"
+    for mode in [[], ["--rescan"]]:
+        target = folder / ("filtered-scan.csv" if mode else "filtered-cache.csv")
+        only_one = folder / ("one-scan.csv" if mode else "one-cache.csv")
+        commands = f"n\n/ink\nw {only_one}\n/\nw {target}\nq\n".encode()
+        display = run("browse", source, *mode, *filters, *columns, "--limit", "1", data=commands)
+        assert ranges(display) == ["Rows 1–1 of 2", "Rows 2–2 of 2", "Rows 1–1 of 1", "Rows 1–1 of 2"]
+        assert target.read_bytes() == expected.encode()
+        assert only_one.read_bytes() == b"src,order\r\n4,A103\r\n"
+    raw = b'1,"a\nb",N\n2,,Y\n3, ,Y'
+    assert run("export", "-", "--no-header", "--where", "c2", "eq", "", "--where", "c3", "eq", "Y",
+               "--record-column", "src", "--column", "c1", data=raw) == "src,c1\r\n2,2\r\n"
+    reject("view", source, "--record-column", "order", message="ambiguous column")
+    reject("export", source, "--record-column", "a", "--record-column", "b", status=2, message="--record-column")
+    reject("view", source, "--where", "note", "eq", "none", "--where", "bad", "eq", "", message="unknown column")
+    reject("export", "-", "--where", "name", "eq", "x", data=b"name,name\n", message="ambiguous column")
+
+
 if not BINARY.is_file():
     raise SystemExit(f"Build the selected CLI first. Missing file {BINARY}")
 
@@ -62,6 +147,9 @@ if not BINARY.is_file():
 rng = random.Random(37)
 parts = ["", "北", "🎵", "A", '"', ",", "\r\n", " ", "\t", "123", "\n", "终"]
 with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
+    verify_decimal_filters()
+    verify_counts()
+    verify_combined_selection(Path(temp))
     for delim, suffix in [(",", "csv"), ("\t", "tsv")]:
         header = ["key", "name", "memo", "kind"]
         rows = [[str(i), "".join(rng.choices(parts, k=8)), "".join(rng.choices(parts, k=5)),
@@ -219,4 +307,4 @@ with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
     for option, value in [("--limit", "0"), ("--limit", "1001"), ("--offset", "-1"),
                           ("--offset", "4294967296"), ("--width", "x"), ("--width", "201")]:
         reject("view", demo, option, value, status=2, message=option)
-print("PASS: 240 randomized CSV/TSV records, 10,000-row file, filters, navigation and safe exports.")
+print("PASS: CSV/TSV, exact decimal comparisons, grouped counts, source records, navigation and safe exports.")

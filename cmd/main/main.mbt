@@ -2,6 +2,7 @@
 let usage =
   #|MoonCSVView — browse and filter CSV / TSV records
   #|  view   FILE [OPTIONS]   Print one page and the total match count
+  #|  count  FILE [OPTIONS]   Validate all records and print the number of matches
   #|  browse FILE [OPTIONS]   Navigate and search interactively
   #|  export FILE [OPTIONS]   Write the header and all matches to stdout or a new file
   #|
@@ -11,8 +12,18 @@ let usage =
   #|  --search TEXT         Find a substring in any field
   #|  --in NAME             Search only this original column
   #|  --exact               Match a whole field, including whitespace
-  #|  --ignore-case         Compare lowercase text
+  #|  --where NAME OP VALUE Require a condition on an input column (repeat for AND)
+  #|                        Text: eq ne contains prefix suffix
+  #|                        Decimal: lt le gt ge (skip non-decimal cells)
+  #|  --ignore-case         Compare lowercase text in searches and text conditions
+  #|
+  #|Count
+  #|  --by NAME             Group matches by this column, repeat for a compound key
+  #|                        Output follows the input format unless --output-format is set
+  #|
+  #|Output columns (view, browse and export)
   #|  --column NAME         Select an output column, repeat in display order
+  #|  --record-column NAME  Prepend the source record number (header counts as 1)
   #|
   #|View and browse
   #|  --offset N            Skip N matches, starting at 0
@@ -27,7 +38,7 @@ let usage =
   #|  --output-format csv|tsv   Override the output format, including file extensions
   #|  --stream                  Write batches to stdout before validation completes
   #|
-  #|For view and export, use '-' as FILE to read UTF-8 from stdin.
+  #|For view, count and export, use '-' as FILE to read UTF-8 from stdin.
 
 ///|
 async fn run(args : ArrayView[String]) -> Unit {
@@ -36,7 +47,7 @@ async fn run(args : ArrayView[String]) -> Unit {
     [command, path, .. tail] => {
       let opts = parse_options(command, path, tail)
       match opts.action {
-        View | Export(..) => ignore(scan_file(path, opts))
+        View | Count | CountBy(..) | Export(..) => ignore(scan_file(path, opts))
         Save(target, delimiter~) =>
           ignore(save_matches(path, opts, target, delimiter, None))
         Browse(rescan=true) => browse(path, opts, None)

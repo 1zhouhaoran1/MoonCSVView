@@ -19,6 +19,8 @@ async fn browse(
             let found = @csvview.select(
               table,
               columns=opts.columns,
+              filters=opts.filters,
+              record_column?=opts.record_column,
               search?,
               scope?=opts.scope,
               ignore_case=opts.ignore_case,

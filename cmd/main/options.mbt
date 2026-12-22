@@ -1,6 +1,8 @@
 ///|
 priv enum Action {
   View
+  Count
+  CountBy(delimiter~ : Char)
   Browse(rescan~ : Bool)
   Export(delimiter~ : Char, stream~ : Bool)
   Save(String, delimiter~ : Char)
@@ -16,6 +18,8 @@ priv struct ScanOptions {
   search : String?
   scope : String?
   columns : Array[String]
+  filters : Array[@csvview.Filter]
+  record_column : String?
   limit : Int32
   offset : Int32
   width : Int32
@@ -49,6 +53,32 @@ fn file_delimiter(path : String, fallback : Char) -> Char {
 }
 
 ///|
+fn parse_filter(
+  name : String,
+  op : String,
+  value : String,
+) -> @csvview.Filter raise UsageError {
+  let operator : @csvview.FilterOp = match op {
+    "eq" => Eq
+    "ne" => Ne
+    "contains" => Contains
+    "prefix" => Prefix
+    "suffix" => Suffix
+    "lt" => Lt
+    "le" => Le
+    "gt" => Gt
+    "ge" => Ge
+    _ =>
+      raise UsageError(
+        "unknown --where operator '\{op}' (eq ne contains prefix suffix lt le gt ge)",
+      )
+  }
+  @csvview.Filter(name, operator, value) catch {
+    err => raise UsageError("--where: \{err}")
+  }
+}
+
+///|
 fn parse_options(
   command : String,
   path : String,
@@ -69,6 +99,9 @@ fn parse_options(
   let mut search = None
   let mut scope = None
   let columns = []
+  let filters = []
+  let mut record_column = None
+  let paged = command == "view" || command == "browse"
   let mut limit = 20
   let mut offset = 0
   let mut width = 28
@@ -91,7 +124,8 @@ fn parse_options(
         target = Some(filename)
         options = rest
       }
-      ["--output-format", format, .. rest] if command == "export" => {
+      ["--output-format", format, .. rest] if command == "export" ||
+        command == "count" => {
         output_format = match format {
           "csv" => Some(',')
           "tsv" => Some('\t')
@@ -115,7 +149,28 @@ fn parse_options(
         exact = true
         options = rest
       }
-      ["--column", name, .. rest] => {
+      ["--where", name, op, value, .. rest] => {
+        filters.push(parse_filter(name, op, value))
+        options = rest
+      }
+      ["--where", ..] => raise UsageError("--where expects NAME OP VALUE")
+      ["--record-column", name, .. rest] if command != "count" => {
+        guard record_column is None &&
+          !name.trim().is_empty() &&
+          !name.has_prefix("--") else {
+          raise UsageError("--record-column expects one nonempty name")
+        }
+        record_column = Some(name)
+        options = rest
+      }
+      ["--column", name, .. rest] if command != "count" => {
+        columns.push(name)
+        options = rest
+      }
+      ["--by", name, .. rest] if command == "count" => {
+        guard !columns.contains(name) else {
+          raise UsageError("duplicate --by column: \{name}")
+        }
         columns.push(name)
         options = rest
       }
@@ -127,21 +182,21 @@ fn parse_options(
         scope = Some(name)
         options = rest
       }
-      ["--limit", n, .. rest] if command != "export" => {
+      ["--limit", n, .. rest] if paged => {
         guard decimal(n) is Some(value) && value >= 1 && value <= 1000 else {
           raise UsageError("--limit expects an integer from 1 to 1000")
         }
         limit = value
         options = rest
       }
-      ["--offset", n, .. rest] if command != "export" => {
+      ["--offset", n, .. rest] if paged => {
         guard decimal(n) is Some(value) else {
           raise UsageError("--offset expects a nonnegative integer")
         }
         offset = value
         options = rest
       }
-      ["--width", n, .. rest] if command != "export" => {
+      ["--width", n, .. rest] if paged => {
         guard decimal(n) is Some(value) && value >= 4 && value <= 200 else {
           raise UsageError("--width expects an integer from 4 to 200")
         }
@@ -157,6 +212,11 @@ fn parse_options(
   let delimiter = if tsv { '\t' } else { ',' }
   let action = match command {
     "view" => View
+    "count" if !columns.is_empty() =>
+      CountBy(delimiter=output_format.unwrap_or(delimiter))
+    "count" if output_format is Some(_) =>
+      raise UsageError("count needs --by when using --output-format")
+    "count" => Count
     "browse" => Browse(rescan~)
     "export" =>
       match target {
@@ -179,6 +239,8 @@ fn parse_options(
     search,
     scope,
     columns,
+    filters,
+    record_column,
     limit,
     offset,
     width,

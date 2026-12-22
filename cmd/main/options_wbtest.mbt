@@ -58,3 +58,48 @@ test "browse options preserve the filter and the initial page" {
   assert_true(opts.ignore_case)
   assert_eq(diagnostic("a\u001b\nb\u202ec"), "csvview: a??b?c\n")
 }
+
+///|
+test "filters are independent of search and projection" {
+  let opts = parse_options("browse", "x", [
+    "--where", "city", "eq", "杭州", "--where", "score", "ge", "-.5", "--record-column",
+    "source", "--column", "name", "--in", "note", "--search", " gift ", "--rescan",
+  ])
+  assert_eq(opts.columns, ["name"])
+  assert_eq(opts.record_column, Some("source"))
+  assert_eq(opts.filters.length(), 2)
+  assert_true(opts.filters[0].op is Eq)
+  assert_eq(opts.filters[0].column, "city")
+  assert_eq(opts.filters[0].value, "杭州")
+  assert_true(opts.filters[1].op is Ge)
+  assert_eq(opts.search, Some(" gift "))
+  assert_eq(opts.scope, Some("note"))
+}
+
+///|
+test "count uses the input delimiter and groups only on explicit keys" {
+  let plain = parse_options("count", "-", ["--tsv", "--where", "x", "eq", ""])
+  assert_true(plain.action is Count)
+  let grouped = parse_options("count", "x.TSV", ["--by", "b", "--by", "a"])
+  assert_true(grouped.action is CountBy(delimiter='\t'))
+  assert_eq(grouped.columns, ["b", "a"])
+  let converted = parse_options("count", "x.tsv", [
+    "--by", "id", "--output-format", "csv",
+  ])
+  assert_true(converted.action is CountBy(delimiter=','))
+  for
+    args in [
+      ["--limit", "1"],
+      ["--record-column", "x"],
+      ["--column", "x"],
+      ["--output-format", "csv"],
+      ["--by", "a", "--by", "a"],
+      ["--where", "a", "ge"],
+      ["--where", "x", "lt", "bad"],
+      ["--where", "y", "unexpected", "1"],
+    ] {
+    assert_true(
+      (Some(parse_options("count", "-", args)) catch { _ => None }) is None,
+    )
+  }
+}
