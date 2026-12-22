@@ -31,6 +31,8 @@ let usage =
   #|  --width N             Maximum cell width (4–200, default 28)
   #|  --rescan              Browse only, reread the file on each page
   #|  Commands: n or Enter, p, first, last, g N (row), /TEXT, / (clear), q
+  #|            where NAME OP VALUE adds a condition, filters lists active conditions
+  #|            undo removes the last added condition, keeping command-line filters
   #|            w PATH saves all matches to a new file, regardless of page
   #|
   #|Export

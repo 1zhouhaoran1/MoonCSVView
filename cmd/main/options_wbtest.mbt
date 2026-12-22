@@ -103,3 +103,30 @@ test "count uses the input delimiter and groups only on explicit keys" {
     )
   }
 }
+
+///|
+test "interactive conditions preserve the full value and describe fixed filters" {
+  let condition = interactive_filter("note eq  gift, large ")
+  assert_eq(condition.value, " gift, large ")
+  assert_eq(interactive_filter("note eq ").value, "")
+  let quoted = interactive_filter("\"full \"\"name\"\"\" eq Ada Lovelace")
+  assert_eq(quoted.column, "full \"name\"")
+  assert_eq(quoted.value, "Ada Lovelace")
+  for
+    invalid in [
+      "note", "note eq", "x  abc", "amount gt bad", "\"name eq x", "\"name\"eq x",
+    ] {
+    assert_true((Some(interactive_filter(invalid)) catch { _ => None }) is None)
+  }
+  let opts = parse_options("browse", "x", [
+    "--where", "city", "eq", "杭州", "--in", "name", "--search", "x\u001b\n", "--ignore-case",
+  ])
+  let active = describe_filters(
+    { ..opts, filters: [opts.filters[0], condition], },
+    1,
+  )
+  assert_true(active.contains("fixed \"city\" eq \"杭州\""))
+  assert_true(active.contains("added \"note\" eq \" gift, large \""))
+  assert_true(active.contains("search \"name\" contains"))
+  assert_false(active.contains("\u001b"))
+}

@@ -140,6 +140,34 @@ def verify_combined_selection(folder):
     reject("export", "-", "--where", "name", "eq", "x", data=b"name,name\n", message="ambiguous column")
 
 
+def verify_interactive_filters(folder):
+    previous = None
+    for mode in [[], ["--rescan"]]:
+        target = folder / ("after-error-rescan.csv" if mode else "after-error-cache.csv")
+        cleared = folder / ("after-undo-rescan.csv" if mode else "after-undo-cache.csv")
+        actions = [
+            "n", "where item eq PEN", "filters", "where missing eq x", "where item gt bad",
+            "where item", f"w {target}", "where note contains missing", "undo", "/ink",
+            "filters", "/", "undo", "undo", f"w {cleared}", "q",
+        ]
+        result = invoke("browse", "examples/orders.csv", *mode, "--where", "city", "eq", "杭州",
+                        "--limit", "1", "--record-column", "src", "--column", "order",
+                        "--in", "note", "--ignore-case", data="\n".join(actions).encode())
+        actual = (result.stdout, result.stderr)
+        if previous is not None:
+            assert actual == previous
+        previous = actual
+        messages = result.stderr.decode()
+        for message in ['fixed "city" eq "杭州"', 'added "item" eq "PEN"', 'search "note" contains "ink"',
+                        "unknown column: missing", "decimal threshold", "expected where", "No added filter"]:
+            assert message in messages, (message, messages)
+        assert ranges(result.stdout.decode()) == [
+            "Rows 1–1 of 2", "Rows 2–2 of 2", "Rows 1–1 of 1", "Rows 0–0 of 0",
+            "Rows 1–1 of 1", "Rows 1–1 of 1", "Rows 1–1 of 1", "Rows 1–1 of 2"]
+        assert target.read_bytes() == b"src,order\r\n4,A103\r\n"
+        assert cleared.read_bytes() == b"src,order\r\n2,A101\r\n4,A103\r\n"
+
+
 if not BINARY.is_file():
     raise SystemExit(f"Build the selected CLI first. Missing file {BINARY}")
 
@@ -150,6 +178,7 @@ with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
     verify_decimal_filters()
     verify_counts()
     verify_combined_selection(Path(temp))
+    verify_interactive_filters(Path(temp))
     for delim, suffix in [(",", "csv"), ("\t", "tsv")]:
         header = ["key", "name", "memo", "kind"]
         rows = [[str(i), "".join(rng.choices(parts, k=8)), "".join(rng.choices(parts, k=5)),

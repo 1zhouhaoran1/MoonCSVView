@@ -152,4 +152,14 @@ test "error messages identify malformed data without source locations" {
     fail("accepted a missing column")
   }
   assert_eq("\{missing}", "unknown column: city")
+  let errors : Array[(@csvview.CsvError, String)] = [
+    (@csvview.EmptyInput, "empty input"),
+    (@csvview.AmbiguousColumn("id"), "ambiguous column: id"),
+    (@csvview.Closed, "decoder is closed"),
+    (@csvview.InvalidPage("invalid offset"), "invalid offset"),
+  ]
+  for entry in errors {
+    let (error, expected) = entry
+    assert_eq("\{error}", expected)
+  }
 }

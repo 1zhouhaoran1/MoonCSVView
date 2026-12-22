@@ -1,4 +1,4 @@
-"""Measure browsing and filtered exports with a native Release build."""
+"""Measure browsing, filtered exports and counts with a native Release build."""
 from __future__ import annotations
 
 import argparse
@@ -69,15 +69,21 @@ def main():
         print(f"{args.rows:,} orders, {source.stat().st_size:,} bytes, {args.runs} runs per mode")
         browse = [exe, "browse", source, "--in", "city", "--limit", "20"]
         export = [exe, "export", source, "--in", "city", "--search", "Berlin", "--column", "order"]
+        count = [exe, "count", source, "--where", "item", "eq", "tea"]
         keys = b"n\np\n/Berlin\nq\n"
         cases = {
             "cached": (browse, keys),
             "rescan": ([*browse, "--rescan"], keys),
             "export": (export, b""),
             "stream": ([*export, "--stream"], b""),
+            "count": ([*count, "--where", "city", "eq", "Berlin"], b""),
+            "grouped": ([*count, "--by", "city", "--by", "item"], b""),
         }
         expected = b"order\r\n" + b"".join(
             f"A{i:06d}\r\n".encode() for i in range(5, args.rows + 1, 5))
+        berlin = args.rows // 5
+        grouped = (f"city,item,count\r\n杭州,tea,{args.rows - berlin}\r\n"
+                   f"Berlin,tea,{berlin}\r\n").encode()
         first = f"Rows 1–20 of {args.rows}"
         pages = [first, f"Rows 21–40 of {args.rows}", first, f"Rows 1–20 of {args.rows // 5}"]
         reference = None
@@ -92,6 +98,12 @@ def main():
                         reference = out, err
                     if actual != pages or reference != (out, err):
                         raise AssertionError(f"Inconsistent browser results for {mode}: {actual}")
+                elif mode == "count":
+                    if out.strip() != str(berlin).encode() or err:
+                        raise AssertionError("Incorrect combined count")
+                elif mode == "grouped":
+                    if out != grouped or err:
+                        raise AssertionError("Incorrect grouping or ordering")
                 elif out != expected or err:
                     raise AssertionError(f"Unexpected output for {mode}")
                 times[mode].append(seconds)
