@@ -18,6 +18,8 @@ struct Scanner {
 /// With header=false, c1, c2, ... are assigned without dropping the first row.
 /// Offset and limit apply to matches only. Rows outside this window are still
 /// checked and counted, but no projected arrays are built for them.
+/// Filters are combined with the search. An optional record_column prepends
+/// the input record number, counting the header and skipping no logical rows.
 pub fn Scanner::Scanner(
   delimiter~ : Char = ',',
   header~ : Bool = true,
@@ -26,6 +28,8 @@ pub fn Scanner::Scanner(
   scope? : String,
   ignore_case~ : Bool = false,
   exact~ : Bool = false,
+  filters~ : Array[Filter] = [],
+  record_column? : String,
   offset~ : Int32 = 0,
   limit? : Int32,
 ) -> Scanner raise CsvError {
@@ -33,11 +37,21 @@ pub fn Scanner::Scanner(
     raise InvalidPage("offset must be nonnegative and limit must be positive")
   }
   let columns = columns.copy()
+  let filters = filters.copy()
   {
     decoder: Decoder(delimiter~),
     has_header: header,
     bind: names => {
-      selector(names, columns~, search?, scope?, ignore_case~, exact~)
+      selector(
+        names,
+        columns~,
+        search?,
+        scope?,
+        ignore_case~,
+        exact~,
+        filters~,
+        record_column?,
+      )
     },
     offset,
     limit,
@@ -83,7 +97,7 @@ fn Scanner::process(
     if plan.matches(row, self.records) {
       let index = self.hits - self.offset
       if index >= 0 && !(self.limit is Some(n) && index >= n) {
-        selected.push(plan.cells(row))
+        selected.push(plan.cells(row, self.records))
       }
       self.hits += 1
     }

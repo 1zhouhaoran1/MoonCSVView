@@ -2,6 +2,7 @@
 pub struct Table {
   header : Array[String]
   rows : Array[Array[String]]
+  priv first_record : Int32
 }
 
 ///|
@@ -37,6 +38,11 @@ pub fn table(
   }
   {
     header: names_for(records[0], header),
+    first_record: if header {
+      2
+    } else {
+      1
+    },
     rows: if header {
       records[1:].to_owned()
     } else {
@@ -64,6 +70,8 @@ pub struct Selector {
   header : Array[String]
   priv size : Int32
   priv indexes : Array[Int32]
+  priv filters : Array[(Int32, Filter)]
+  priv include_record : Bool
   priv position : Int32?
   priv needle : String?
   priv ignore_case : Bool
@@ -73,6 +81,8 @@ pub struct Selector {
 ///|
 /// Match a substring by default, or an entire field with exact=true. An
 /// omitted search matches every row. An exact empty search finds empty cells.
+/// All filters apply before projection. Set record_column to prepend the
+/// logical record number supplied to project, using a fresh column name.
 pub fn selector(
   header : Array[String],
   columns~ : Array[String] = [],
@@ -80,9 +90,17 @@ pub fn selector(
   scope? : String,
   ignore_case~ : Bool = false,
   exact~ : Bool = false,
+  filters~ : Array[Filter] = [],
+  record_column? : String,
 ) -> Selector raise CsvError {
   guard !header.is_empty() else { raise EmptyInput }
   let indexes = columns.map(name => index_of(header, name))
+  let names = if columns.is_empty() { header.copy() } else { columns.copy() }
+  if record_column is Some(name) {
+    guard !header.contains(name) else { raise AmbiguousColumn(name) }
+    names.insert(0, name)
+  }
+  let filters = filters.map(filter => (index_of(header, filter.column), filter))
   let position = match scope {
     Some(field) => Some(index_of(header, field))
     None => None
@@ -93,13 +111,11 @@ pub fn selector(
     _ => search
   }
   {
-    header: if columns.is_empty() {
-      header.copy()
-    } else {
-      columns.copy()
-    },
+    header: names,
     size: header.length(),
     indexes,
+    filters,
+    include_record: record_column is Some(_),
     position,
     needle,
     ignore_case,
@@ -116,6 +132,12 @@ pub fn Selector::matches(
   record : Int32,
 ) -> Bool raise CsvError {
   check_width(record, self.size, row.length())
+  for pair in self.filters {
+    let (index, filter) = pair
+    if !(filter.accepts)(row[index], self.ignore_case) {
+      return false
+    }
+  }
   guard self.needle is Some(needle) else { return true }
   fn test_field(value : String) -> Bool {
     let text = if self.ignore_case { value.to_lower() } else { value }
@@ -132,12 +154,26 @@ pub fn Selector::matches(
 }
 
 ///|
-fn Selector::cells(self : Selector, row : Array[String]) -> Array[String] {
-  if self.indexes.is_empty() {
-    row
-  } else {
-    self.indexes.map(i => row[i])
+fn Selector::cells(
+  self : Selector,
+  row : Array[String],
+  record : Int32,
+) -> Array[String] {
+  if !self.include_record && self.indexes.is_empty() {
+    return row
   }
+  let result = Array(capacity=self.header.length())
+  if self.include_record {
+    result.push(record.to_string())
+  }
+  if self.indexes.is_empty() {
+    result.append(row)
+  } else {
+    for i in self.indexes {
+      result.push(row[i])
+    }
+  }
+  result
 }
 
 ///|
@@ -148,7 +184,7 @@ pub fn Selector::project(
   record : Int32,
 ) -> Array[String]? raise CsvError {
   if self.matches(row, record) {
-    Some(self.cells(row))
+    Some(self.cells(row, record))
   } else {
     None
   }
@@ -156,6 +192,7 @@ pub fn Selector::project(
 
 ///|
 /// Search original rows before projection, so matches can use a hidden column.
+/// Record numbers refer to the input table. With a header, data starts at 2.
 pub fn select(
   data : Table,
   columns~ : Array[String] = [],
@@ -163,6 +200,8 @@ pub fn select(
   scope? : String,
   ignore_case~ : Bool = false,
   exact~ : Bool = false,
+  filters~ : Array[Filter] = [],
+  record_column? : String,
 ) -> Table raise CsvError {
   let plan = selector(
     data.header,
@@ -171,14 +210,16 @@ pub fn select(
     scope?,
     ignore_case~,
     exact~,
+    filters~,
+    record_column?,
   )
   let selected = []
   for i, row in data.rows {
-    if plan.project(row, i + 2) is Some(result) {
+    if plan.project(row, i + data.first_record) is Some(result) {
       selected.push(result)
     }
   }
-  { header: plan.header, rows: selected, }
+  { header: plan.header, rows: selected, first_record: 2, }
 }
 
 ///|
@@ -189,7 +230,7 @@ pub fn export_table(
 ) -> String raise CsvError {
   let records = [data.header]
   for i, row in data.rows {
-    check_width(i + 2, data.header.length(), row.length())
+    check_width(i + data.first_record, data.header.length(), row.length())
     records.push(row)
   }
   encode(records, delimiter~)

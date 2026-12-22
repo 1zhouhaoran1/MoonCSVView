@@ -10,9 +10,9 @@ pub fn page(Table, offset? : Int32, limit? : Int32, max_width? : Int32) -> Strin
 
 pub fn parse(String, delimiter? : Char) -> Array[Array[String]] raise CsvError
 
-pub fn select(Table, columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool, exact? : Bool) -> Table raise CsvError
+pub fn select(Table, columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool, exact? : Bool, filters? : Array[Filter], record_column? : String) -> Table raise CsvError
 
-pub fn selector(Array[String], columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool, exact? : Bool) -> Selector raise CsvError
+pub fn selector(Array[String], columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool, exact? : Bool, filters? : Array[Filter], record_column? : String) -> Selector raise CsvError
 
 pub fn table(Array[Array[String]], header? : Bool) -> Table raise CsvError
 
@@ -32,14 +32,39 @@ pub(all) suberror CsvError {
 }
 pub impl Show for CsvError
 
+pub(all) suberror FilterError {
+  InvalidThreshold(column~ : String, value~ : String)
+}
+pub impl Show for FilterError
+
 // Types and methods
 type Decoder
 pub fn Decoder::Decoder(delimiter? : Char) -> Self raise CsvError
 pub fn Decoder::feed(Self, String) -> Array[Array[String]] raise CsvError
 pub fn Decoder::finish(Self) -> Array[Array[String]] raise CsvError
 
+pub struct Filter {
+  column : String
+  op : FilterOp
+  value : String
+  // private fields
+}
+pub fn Filter::Filter(String, FilterOp, String) -> Self raise FilterError
+
+pub(all) enum FilterOp {
+  Eq
+  Ne
+  Contains
+  Prefix
+  Suffix
+  Lt
+  Le
+  Gt
+  Ge
+}
+
 type Scanner
-pub fn Scanner::Scanner(delimiter? : Char, header? : Bool, columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool, exact? : Bool, offset? : Int32, limit? : Int32) -> Self raise CsvError
+pub fn Scanner::Scanner(delimiter? : Char, header? : Bool, columns? : Array[String], search? : String, scope? : String, ignore_case? : Bool, exact? : Bool, filters? : Array[Filter], record_column? : String, offset? : Int32, limit? : Int32) -> Self raise CsvError
 pub fn Scanner::feed(Self, String) -> Array[Array[String]] raise CsvError
 pub fn Scanner::finish(Self) -> Array[Array[String]] raise CsvError
 pub fn Scanner::header(Self) -> Array[String]?
@@ -55,6 +80,7 @@ pub fn Selector::project(Self, Array[String], Int32) -> Array[String]? raise Csv
 pub struct Table {
   header : Array[String]
   rows : Array[Array[String]]
+  // private fields
 }
 
 // Type aliases
