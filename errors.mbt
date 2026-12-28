@@ -6,6 +6,7 @@ pub(all) suberror CsvError {
   EmptyRecord
   EmptyInput
   Closed
+  TooManyRecords
   InvalidQuote(record~ : Int32, column~ : Int32, reason~ : String)
   WidthMismatch(record~ : Int32, expected~ : Int32, actual~ : Int32)
   UnknownColumn(String)
@@ -20,6 +21,7 @@ pub impl Show for CsvError with fn output(self, logger) {
     EmptyRecord => "cannot represent a zero-column record"
     EmptyInput => "empty input"
     Closed => "decoder is closed"
+    TooManyRecords => "input exceeds 2147483647 logical records"
     InvalidQuote(record~, column~, reason~) =>
       "record \{record}, column \{column}: \{reason}"
     WidthMismatch(record~, expected~, actual~) =>

@@ -71,6 +71,7 @@ fn Decoder::problem(self : Decoder, reason : String) -> CsvError {
 ///|
 /// Return every complete record. A CR at the end of a chunk consumes a following
 /// LF only outside quotes. A closing quote can still become an escaped quote.
+/// Record numbers use Int32, including the optional header.
 pub fn Decoder::feed(
   self : Decoder,
   chunk : String,
@@ -91,6 +92,9 @@ pub fn Decoder::feed(
         continue
       }
     }
+    // A trailing LF may complete the final CRLF. Any other character would
+    // start a record whose position, match count and group size could wrap.
+    guard self.count < 2147483647 else { raise TooManyRecords }
     if self.state is Quoted {
       if ch == '"' {
         self.state = Closed
