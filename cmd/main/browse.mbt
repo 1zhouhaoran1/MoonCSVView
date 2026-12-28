@@ -12,9 +12,13 @@ async fn show_page(
   opts : ScanOptions,
   data : @csvview.Table?,
   cache : @csvview.Table?,
+  streams : Streams,
 ) -> BrowserPage {
   guard data is Some(table) else {
-    return { total: scan_file(path, opts), selected: None, }
+    return {
+      total: scan_file(path, opts, streams.input, streams.output),
+      selected: None,
+    }
   }
   let result = match cache {
     Some(found) => found
@@ -30,13 +34,14 @@ async fn show_page(
         exact=opts.exact,
       )
   }
-  println(
+  streams.output.write(
     @csvview.page(
       result,
       offset=opts.offset,
       limit=opts.limit,
       max_width=opts.width,
-    ),
+    ) +
+    "\n",
   )
   { total: result.rows.length(), selected: Some(result), }
 }
@@ -116,15 +121,16 @@ async fn browse(
   path : String,
   initial : ScanOptions,
   data : @csvview.Table?,
+  streams : Streams,
 ) -> Unit {
   let fixed = initial.filters.length()
   let mut opts = initial
-  let mut page = show_page(path, opts, data, None)
+  let mut page = show_page(path, opts, data, None, streams)
   while true {
-    @stdio.stderr.text.write(
+    streams.errors.write(
       "n p first last g ROW /find where filters undo w PATH q > ",
     )
-    guard @stdio.stdin.text.read_line() is Some(line) else { return }
+    guard streams.input.read_line() is Some(line) else { return }
     let mut next = opts
     let mut cache = page.selected
     if line.strip_prefix("/") is Some(term) {
@@ -134,7 +140,7 @@ async fn browse(
     } else if line.strip_prefix("where ") is Some(args) {
       let filter = interactive_filter(args) catch {
         UsageError(info) => {
-          @stdio.stderr.text.write(diagnostic(info))
+          streams.errors.write(diagnostic(info))
           continue
         }
       }
@@ -147,13 +153,13 @@ async fn browse(
       match line.trim().to_owned() {
         "q" | "quit" => return
         "filters" => {
-          @stdio.stderr.text.write(describe_filters(opts, fixed))
+          streams.errors.write(describe_filters(opts, fixed))
           continue
         }
         "undo" => {
           let size = opts.filters.length()
           guard size > fixed else {
-            @stdio.stderr.text.write("No added filter to undo\n")
+            streams.errors.write("No added filter to undo\n")
             continue
           }
           next = {
@@ -172,11 +178,15 @@ async fn browse(
               target,
               file_delimiter(target, opts.delimiter),
               page.selected,
+              streams.input,
             )
           catch {
-            err => @stdio.stderr.text.write(diagnostic("save failed: \{err}"))
+            err =>
+              streams.errors.write(
+                diagnostic("save failed: \{failure_message(err)}"),
+              )
           } noraise {
-            count => @stdio.stderr.text.write("Saved \{count} rows\n")
+            count => streams.errors.write("Saved \{count} rows\n")
           }
           continue
         }
@@ -193,22 +203,22 @@ async fn browse(
           }
         cmd if cmd.has_prefix("g ") => {
           guard decimal(cmd[2:].trim()) is Some(row) && row >= 1 && row <= total else {
-            @stdio.stderr.text.write("No such row in \{total} matches\n")
+            streams.errors.write("No such row in \{total} matches\n")
             continue
           }
           next = { ..opts, offset: (row - 1) / opts.limit * opts.limit, }
         }
         _ => {
-          @stdio.stderr.text.write("Unknown command\n")
+          streams.errors.write("Unknown command\n")
           continue
         }
       }
     }
     // Commit a change only once it binds to the original header. A typo
     // must not disturb an existing page, filter history or saved selection.
-    let displayed = show_page(path, next, data, cache) catch {
+    let displayed = show_page(path, next, data, cache, streams) catch {
       @csvview.UnknownColumn(_) | @csvview.AmbiguousColumn(_) as err => {
-        @stdio.stderr.text.write(diagnostic("\{err}"))
+        streams.errors.write(diagnostic("\{err}"))
         continue
       }
       err => raise err

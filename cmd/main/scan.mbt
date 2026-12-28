@@ -2,10 +2,11 @@
 async fn scan_file(
   path : String,
   opts : ScanOptions,
-  writer~ : @io.Utf8Writer = @stdio.stdout.text,
+  input : @io.Utf8Reader,
+  writer : @io.Utf8Writer,
 ) -> Int32 {
   if path == "-" {
-    scan(@stdio.stdin.text, opts, writer)
+    scan(input, opts, writer)
   } else {
     let file = @fs.open(path, mode=ReadOnly)
     defer file.close()
@@ -86,7 +87,7 @@ async fn scan(
   }
   let total = scanner.matched()
   match opts.action {
-    Count => println(total)
+    Count => writer.write("\{total}\n")
     CountBy(delimiter~) => write_counts(writer, opts.columns, groups, delimiter)
     Export(..) =>
       for batch in buffered {
@@ -94,9 +95,14 @@ async fn scan(
       }
     _ => {
       guard scanner.header() is Some(names) else { raise @csvview.EmptyInput }
-      println(
-        @csvview.window(names, kept, opts.offset, total, max_width=opts.width),
+      let page = @csvview.window(
+        names,
+        kept,
+        opts.offset,
+        total,
+        max_width=opts.width,
       )
+      writer.write(page + "\n")
     }
   }
   total

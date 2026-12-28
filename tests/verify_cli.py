@@ -15,6 +15,9 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+if not __debug__:
+    raise SystemExit("Run without -O so every assertion is checked.")
+
 arguments = argparse.ArgumentParser(description=__doc__)
 arguments.add_argument("--binary", type=Path, help="test this native executable instead of the Wasm build")
 options = arguments.parse_args()
@@ -85,6 +88,35 @@ def verify_decimal_filters():
     reject("count", "-", "--where", "amount", "lt", "NaN", status=2, message="decimal threshold")
     reject("count", "-", "--where", "id", "like", "1", status=2, message="operator")
     reject("count", "-", "--where", "amount", "gt", status=2, message="NAME OP VALUE")
+    data = "x\n\u3000+1.0\u00a0\n1\u00a00\n-.1\n".encode()
+    assert run("count", "-", "--where", "x", "ge", "\u20091\u3000", data=data) == "1\n"
+
+
+def verify_boundaries(folder):
+    # The CLI accepts option-like text as data, but expects the file first.
+    for cmd in ("view", "export", "browse", "count"):
+        reject(cmd, status=2, message="FILE")
+        reject(cmd, "--tsv", status=2, message="FILE")
+        assert run(cmd, "--help") == run("--help")
+    assert run("export", "-", "--exact", "--search", "--tsv",
+               data=b"x\n--tsv\nok\n") == "x\r\n--tsv\r\n"
+    assert run("view", "-", data=b",id\n,1\n") == "  | id\n--+---\n  | 1\nRows 1–1 of 1\n"
+    assert run("export", "-", data=b'x\r\r""\r') == 'x\r\n""\r\n""\r\n'
+    # Output is a lossless interchange format. Only terminal previews escape controls.
+    cells = ["=1+2", "a\x00b", "x\x1b[31m", "left\u202eright", "\ufeffdata", "e\u0301"]
+    data = encoded([["value"], *[[v] for v in cells]])
+    assert records(run("export", "-", data=data)) == [["value"], *[[v] for v in cells]]
+    view = run("view", "-", data=data)
+    assert all(ch not in view for ch in "\x00\x1b\u202e\ufeff")
+    for invalid in (b"\x80", b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xf0\x9f"):
+        bad = b"id\nvalid\n" + invalid
+        reject("count", "-", data=bad, message="invalid UTF-8")
+    source = folder / "invalid.csv"
+    source.write_bytes(bad)
+    for mode in [[], ["--rescan"]]:
+        reject("browse", source, *mode, data=b"q\n", message="invalid UTF-8")
+    reject("export", "examples/orders.csv", "--output", folder / "absent" / "file.csv")
+    reject("view", folder / "absent.csv")
 
 
 def verify_counts():
@@ -181,6 +213,7 @@ assert "--where" in run("--help")
 rng = random.Random(37)
 parts = ["", "北", "🎵", "A", '"', ",", "\r\n", " ", "\t", "123", "\n", "终"]
 with tempfile.TemporaryDirectory(prefix="csvview-") as temp:
+    verify_boundaries(Path(temp))
     verify_decimal_filters()
     verify_counts()
     verify_combined_selection(Path(temp))

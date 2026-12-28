@@ -130,3 +130,11 @@ test "interactive conditions preserve the full value and describe fixed filters"
   assert_true(active.contains("search \"name\" contains"))
   assert_false(active.contains("\u001b"))
 }
+
+///|
+test "every advertised operator is parsed and displayed without changing it" {
+  for op in ["eq", "ne", "contains", "prefix", "suffix", "lt", "le", "gt", "ge"] {
+    let opts = parse_options("browse", "x", ["--where", "n", op, "1"])
+    assert_eq(describe_filters(opts, 1), "fixed \"n\" \{op} \"1\"\n")
+  }
+}

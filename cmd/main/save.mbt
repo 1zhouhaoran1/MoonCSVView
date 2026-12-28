@@ -37,6 +37,7 @@ async fn save_matches(
   target : String,
   delimiter : Char,
   cached : @csvview.Table?,
+  input : @io.Utf8Reader,
 ) -> Int32 {
   if @fs.exists(target) {
     raise AlreadyPresent(target)
@@ -56,12 +57,16 @@ async fn save_matches(
         scan_file(
           path,
           { ..opts, action: Export(delimiter~, stream=true), offset: 0, },
-          writer~,
+          input,
+          writer,
         )
     }
     file.sync()
     rows
   }
-  @fs.rename(staging, target, replace=false)
+  @fs.rename(staging, target, replace=false) catch {
+    @os_error.OsError(AlreadyExists, ..) => raise AlreadyPresent(target)
+    err => raise err
+  }
   count
 }

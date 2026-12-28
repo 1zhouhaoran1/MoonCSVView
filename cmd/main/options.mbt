@@ -84,6 +84,9 @@ fn parse_options(
   path : String,
   tail : ArrayView[String],
 ) -> ScanOptions raise UsageError {
+  guard !path.is_empty() && !path.has_prefix("--") else {
+    raise UsageError("\{command} expects FILE before any options")
+  }
   guard path != "-" || command != "browse" else {
     raise UsageError("browse needs a file because stdin carries commands")
   }

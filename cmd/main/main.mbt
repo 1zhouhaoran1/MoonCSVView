@@ -44,30 +44,49 @@ let usage =
   #|Use --version to print the MoonCSVView version.
 
 ///|
-async fn run(args : ArrayView[String]) -> Unit {
+priv struct Streams {
+  input : @io.Utf8Reader
+  output : @io.Utf8Writer
+  errors : @io.Utf8Writer
+}
+
+///|
+async fn run(args : ArrayView[String], streams : Streams) -> Unit {
   match args {
-    [] | ["--help"] | ["-h"] | ["help"] => println(usage)
-    ["--version"] | ["-V"] => println("MoonCSVView 0.2.0")
+    []
+    | ["--help"]
+    | ["-h"]
+    | ["help"]
+    | ["view" | "count" | "browse" | "export", "--help" | "-h"] =>
+      streams.output.write(usage + "\n")
+    ["--version"] | ["-V"] => streams.output.write("MoonCSVView 0.2.0\n")
     [command, path, .. tail] => {
       let opts = parse_options(command, path, tail)
       match opts.action {
-        View | Count | CountBy(..) | Export(..) => ignore(scan_file(path, opts))
+        View | Count | CountBy(..) | Export(..) =>
+          ignore(scan_file(path, opts, streams.input, streams.output))
         Save(target, delimiter~) =>
-          ignore(save_matches(path, opts, target, delimiter, None))
-        Browse(rescan=true) => browse(path, opts, None)
+          ignore(
+            save_matches(path, opts, target, delimiter, None, streams.input),
+          )
+        Browse(rescan=true) => browse(path, opts, None, streams)
         Browse(rescan=false) => {
           let records = @csvview.parse(
             @fs.read_text(path),
             delimiter=opts.delimiter,
           )
-          browse(path, opts, Some(@csvview.table(records, header=opts.header)))
+          browse(
+            path,
+            opts,
+            Some(@csvview.table(records, header=opts.header)),
+            streams,
+          )
         }
       }
     }
-    _ => {
-      @stdio.stderr.text.write(usage + "\n")
-      @env.exit(2)
-    }
+    ["view" | "count" | "browse" | "export" as command] =>
+      raise UsageError("\{command} expects FILE before any options")
+    [command] => raise UsageError("unknown command: \{command}")
   }
 }
 
@@ -86,19 +105,38 @@ fn diagnostic(message : String) -> String {
 }
 
 ///|
-async fn main {
-  run(@env.args()[1:]) catch {
+fn failure_message(err : Error) -> String {
+  match err {
+    @io.MalformedText => "invalid UTF-8 input"
+    @io.ReaderError::TransportError(cause, ..) => "read failed: \{cause}"
+    @io.WriterError::TransportError(cause, ..) => "write failed: \{cause}"
+    _ => "\{err}"
+  }
+}
+
+///|
+async fn execute(args : ArrayView[String], streams : Streams) -> Int32 {
+  run(args, streams) catch {
     UsageError(info) => {
-      @stdio.stderr.text.write(diagnostic(info))
-      @env.exit(2)
-    }
-    @io.MalformedText => {
-      @stdio.stderr.text.write(diagnostic("invalid UTF-8 input"))
-      @env.exit(1)
+      streams.errors.write(diagnostic(info))
+      return 2
     }
     err => {
-      @stdio.stderr.text.write(diagnostic("\{err}"))
-      @env.exit(1)
+      streams.errors.write(diagnostic(failure_message(err)))
+      return 1
     }
+  }
+  0
+}
+
+///|
+async fn main {
+  let code = execute(@env.args()[1:], {
+    input: @stdio.stdin.text,
+    output: @stdio.stdout.text,
+    errors: @stdio.stderr.text,
+  })
+  if code != 0 {
+    @env.exit(code)
   }
 }
