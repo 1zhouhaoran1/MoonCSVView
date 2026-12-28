@@ -2,11 +2,23 @@
 
 在终端核对订单，按城市查找，再导出配送员需要的订单号和备注。筛选可以用隐藏列，预览会把跨行备注显示为 `\n`，导出时保留字段中的换行、逗号和引号。
 
-[Mooncakes 模块](https://mooncakes.io/docs/1zhouhaoran1/csvview) · [源码与示例](https://github.com/1zhouhaoran1/MoonCSVView) · [公共接口](https://github.com/1zhouhaoran1/MoonCSVView/blob/main/pkg.generated.mbti)
+[Mooncakes 模块](https://mooncakes.io/docs/1zhouhaoran1/csvview) · [源码与示例](https://github.com/1zhouhaoran1/MoonCSVView) · [公共接口](https://github.com/1zhouhaoran1/MoonCSVView/blob/main/pkg.generated.mbti) · [持续集成](https://github.com/1zhouhaoran1/MoonCSVView/actions/workflows/ci.yml)
 
-## 0.2.0 新增组合筛选和分组计数
+## 安装与快速试用
 
-在仓库根目录运行以下命令。命令行支持 Wasm 和原生后端，`moon run cmd/main -- --version` 可查看版本。
+先按 [MoonBit 官方指南](https://www.moonbitlang.com/download/) 安装工具链并重新打开终端。运行 `moon version --all`，检查其中的 **moonc** 至少为 `1.0.0-rc3`。CI 使用 `1.0.0-rc3+59b6157b9`。以下命令用 Git 获取源码，在仓库根目录以 Wasm 运行，无需 Python 或额外的 Mooncakes 依赖。
+
+```sh
+git clone https://github.com/1zhouhaoran1/MoonCSVView.git
+cd MoonCSVView
+moon version --all
+moon run cmd/main -- --version
+moon run cmd/main -- count examples/orders.csv
+```
+
+本版输出 `MoonCSVView 0.3.0` 和 `6`。运行其他示例时也请留在仓库根目录。命令行支持 Wasm 和原生后端。要在自己的项目中使用解析器，见[在 MoonBit 项目中复用](#在-moonbit-项目中复用)。
+
+## 组合筛选和分组计数
 
 ```sh
 moon run cmd/main -- export examples/orders.csv --where city eq 杭州 --where item eq pen --record-column source --column order --column note
@@ -35,7 +47,7 @@ moon run cmd/main -- view examples/scores.tsv --where subject eq math --where sc
 | `contains`、`prefix`、`suffix` | 包含、以指定文字开头、以指定文字结尾 |
 | `lt`、`le`、`gt`、`ge` | 十进制小于、小于等于、大于、大于等于 |
 
-文本保留首尾空格，`--ignore-case` 同时作用于文本条件和搜索。`--exact` 只影响 `--search` 和交互搜索。数值比较直接比较数字位，支持正负号和小数点，忽略首尾空白。空值、非数字、科学计数法和含千分位分隔符的单元格不参与数值匹配。传入无效的比较阈值会报错。
+文本保留首尾空格，`--ignore-case` 同时作用于文本条件和搜索。`--exact` 只影响 `--search` 和交互搜索。数值比较直接比较数字位，支持 ASCII 数字、正负号和一个小数点，忽略首尾 Unicode 空白，包括全角空格。`.5`、`1.` 和 `-0` 都是有效数值。空值、非数字、科学计数法和含千分位分隔符的单元格不参与数值匹配。传入无效的比较阈值会报错。
 
 ### 按筛选条件计数
 
@@ -123,10 +135,16 @@ moon run cmd/main -- --help
 
 第一条将 TSV 转为 CSV，只输出 Ada（96 分）和林（91 分）。第二条可以用 `/tea` 按商品查找。第三条按批次写出订单号。
 
-- **输入** 支持 UTF-8 和文件开头的 BOM。`.tsv` 文件自动按制表符解析，其他文件默认使用逗号。`--tsv` 可手动指定制表符。`view`、`count` 和 `export` 可用 `-` 读取标准输入。`--no-header` 把第一条当作数据，生成 `c1`、`c2` 等列名。
+- **输入** 支持 UTF-8 和文件开头的 BOM。`.tsv` 文件自动按制表符解析，其他文件默认使用逗号。`--tsv` 可手动指定制表符。`view`、`count` 和 `export` 可用 `-` 读取标准输入。`--no-header` 把第一条当作数据，生成 `c1`、`c2` 等列名。文件参数放在选项之前，文件名以 `--` 开头时请加 `./` 前缀。
 - **查找** 默认在任意字段中查找子串。`--in` 限定原始列，`--ignore-case` 按小写文本比较，`--exact` 匹配整个字段并保留空格。`--exact --search ""` 可查找空字段。重复使用 `--column` 指定输出顺序。引用缺失列或重名列会报错。
 - **分页** `--offset` 从 0 开始跳过匹配记录，`--limit` 每页 1 到 1000 条，默认 20。`--width` 限制单元格宽度，范围 4 到 200，默认 28。复杂组合字符的宽度为近似值。`view` 仅保留当前页、解析批次和未完成记录，仍扫描到末尾以统计总数并校验列数。
 - **校验** 引号错误报告从 1 开始的逻辑记录号和列号，跨行字段算在同一条记录内。列数错误报告预期值与实际值。参数错误退出码为 2，数据或文件错误为 1。诊断信息写入标准错误流。
+
+### 格式边界
+
+- 输入接受 CRLF、LF 和 CR。字段内的引号写作 `""`，引号字段必须从字段开头开始，结束引号后只能接分隔符、记录结束或文件末尾。空行算一个空字段，多列表中会触发列数错误。文件末尾的换行不会额外生成记录。
+- 空文件和只有 BOM 的文件不能构成表格。只有表头时仍能导出表头。重名列可原样导出，按名称引用时会报错。
+- 逻辑记录总数上限为 2,147,483,647，包含输入表头。实际可处理大小还取决于后端和内存。单条记录很长、分组很多或使用默认缓存浏览时，内存占用会增加。
 
 ### 选择导出方式
 
@@ -142,11 +160,21 @@ moon run cmd/main -- --help
 
 ## 在 MoonBit 项目中复用
 
+在调用方项目根目录执行下面的命令。若从空目录开始，先新建 `moon.mod`，内容为 `name = "example/consumer"`。
+
 ```sh
 moon add 1zhouhaoran1/csvview
 ```
 
-在调用方的 `moon.pkg` 导入 `"1zhouhaoran1/csvview"`。以下测试将跨块的引号字段还原成一条记录，并按未输出的城市列筛选。
+以下示例仅在测试文件里使用库，在同一目录的 `moon.pkg` 加入测试依赖。业务代码也使用库时，把该导入放进普通 `import` 块即可。
+
+```moonbit
+import {
+  "1zhouhaoran1/csvview",
+} for "test"
+```
+
+把下面的测试保存为 `usage_test.mbt`，执行 `moon test --deny-warn`。它将跨块的引号字段还原成一条记录，并按未输出的城市列筛选。
 
 ```mbt
 ///|
@@ -172,9 +200,13 @@ test "scan a delivery list" {
 
 只需解析记录时可以用 `Decoder`、`parse` 和 `encode`。已有表格可以用 `selector` 绑定列名，再调用 `matches` 或 `project`。`select`、`selector` 和 `Scanner` 都支持 `filters` 和 `record_column`。构造数值条件时，非法阈值会抛出 `FilterError`。解析和选列错误可按 `CsvError` 的 `InvalidQuote`、`WidthMismatch`、`UnknownColumn` 等类型匹配。
 
+### 从 0.2.0 升级
+
+0.3.0 增加了 `CsvError::TooManyRecords`，穷举匹配错误的调用方需要处理这个分支。连续调用 `select` 时，`record_column` 保留初始输入的记录号。依赖记录号时，请勿自行增删或重排 `Table.rows`。直接调用 `Selector.project` 时，记录号由调用方提供。
+
 ## 验证
 
-已使用 MoonBit 1.0.0-rc1 验证。核心库支持 Wasm、Wasm GC、JS 和原生后端。下列对照脚本只使用 Python 3 标准库，日常使用无需 Python。
+核心库支持 Wasm、Wasm GC、JS 和原生后端。下列对照脚本只使用 Python 3 标准库，需将同一工具链中的 `moonrun` 加入 PATH。在 Python 命令为 `python3` 的系统上，请用 `python3` 替换 `python`。
 
 ```sh
 moon check --target all --deny-warn
@@ -185,7 +217,7 @@ python tests/verify_cli.py
 
 对照脚本用 Python `csv` 逐字段检查 240 条固定种子的随机 CSV / TSV 记录，用 `Decimal` 和 `Counter` 核对数值比较与分组。另测 1 万行文件、跨块 UTF-8、两种浏览模式下的筛选与撤销、文件末尾错误和并发创建同名文件。
 
-在 Windows 上验证原生 Release 构建并复测大文件，其他系统请使用本机可执行文件路径。
+已安装 Node.js 和本机 C 编译工具链时，可用 `moon test --target all --deny-warn` 跑四个后端。以下命令在 Windows 上验证原生 Release 构建并复测大文件，其他系统请使用构建输出中的本机可执行文件路径。
 
 ```powershell
 moon test --target native --deny-warn
@@ -198,4 +230,4 @@ python tests/benchmark_cli.py --binary ./_build/native/release/build/cmd/main/ma
 
 ## 参考与许可
 
-使用 MoonBit 独立实现。格式参考 [RFC 4180](https://www.rfc-editor.org/rfc/rfc4180) 和 [Python csv](https://docs.python.org/3/library/csv.html)，终端工作流参考 [csvlens](https://github.com/YS-L/csvlens)。项目采用 [Apache-2.0](LICENSE)。
+本项目用 MoonBit 独立实现，采用 [Apache-2.0](https://github.com/1zhouhaoran1/MoonCSVView/blob/main/LICENSE)。引号、换行和转义规则参考 [RFC 4180](https://www.rfc-editor.org/rfc/rfc4180)。测试使用 [Python csv](https://docs.python.org/3/library/csv.html) 对照字段值。终端浏览与搜索的交互思路参考 [csvlens](https://github.com/YS-L/csvlens)（[MIT](https://github.com/YS-L/csvlens/blob/main/LICENSE)）。

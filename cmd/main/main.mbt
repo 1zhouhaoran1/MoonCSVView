@@ -59,7 +59,7 @@ async fn run(args : ArrayView[String], streams : Streams) -> Unit {
     | ["help"]
     | ["view" | "count" | "browse" | "export", "--help" | "-h"] =>
       streams.output.write(usage + "\n")
-    ["--version"] | ["-V"] => streams.output.write("MoonCSVView 0.2.0\n")
+    ["--version"] | ["-V"] => streams.output.write("MoonCSVView 0.3.0\n")
     [command, path, .. tail] => {
       let opts = parse_options(command, path, tail)
       match opts.action {
