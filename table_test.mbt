@@ -52,6 +52,16 @@ test "a cell that exactly fits keeps its final character" {
 }
 
 ///|
+test "an entirely empty column still occupies its separator width" {
+  let data = @csvview.table([["", "id"], ["", "1"]])
+  assert_eq(@csvview.page(data), "  | id\n--+---\n  | 1\nRows 1–1 of 1")
+  assert_true(
+    csv_problem(() => @csvview.window([], [], 0, 0))
+    is Some(@csvview.EmptyInput),
+  )
+}
+
+///|
 test "a precompiled projection checks rows that match and rows that do not" {
   let plan = @csvview.selector(
     ["id", "city"],

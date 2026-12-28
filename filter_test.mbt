@@ -81,6 +81,44 @@ test "text preserves leading zeros, whitespace and empty fields" {
 }
 
 ///|
+test "decimal bounds and cells trim Unicode whitespace only at the edges" {
+  let data = @csvview.table([
+    ["n"],
+    ["\u3000+2.50\u00A0"],
+    ["\u20092.5\u202F"],
+    ["2\u00A0.5"],
+    ["2.49999"],
+  ])
+  let bound = @csvview.Filter("n", Ge, "\u00A02.5\u3000")
+  assert_eq(@csvview.select(data, filters=[bound]).rows, [
+    ["\u3000+2.50\u00A0"],
+    ["\u20092.5\u202F"],
+  ])
+  assert_eq(@csvview.select(data, search="2.5", exact=true).rows, [])
+}
+
+///|
+test "chained selections preserve the source record even if numbered later" {
+  for header in [true, false] {
+    let text = "a,\"two\nlines\"\rb,keep\rc,drop\rd,keep"
+    let records = @csvview.parse(if header { "c1,c2\r" + text } else { text })
+    let data = @csvview.table(records, header~)
+    let kept = @csvview.select(data, search="keep", columns=["c1"])
+    let projected = @csvview.select(kept, columns=["c1"])
+    let result = @csvview.select(projected, search="d", record_column="src")
+    assert_eq(result.rows, [[if header { "5" } else { "4" }, "d"]])
+    let first = @csvview.select(@csvview.select(data), record_column="id")
+    assert_eq(first.rows[0][0], if header { "2" } else { "1" })
+    kept.rows[1].push("extra")
+    guard csv_problem(() => @csvview.export_table(kept))
+      is Some(@csvview.WidthMismatch(record~, ..)) else {
+      fail("expected a width error")
+    }
+    assert_eq(record, if header { 5 } else { 4 })
+  }
+}
+
+///|
 test "malformed bounds are errors, malformed cells never pass an inequality" {
   for
     bad in [

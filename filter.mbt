@@ -38,7 +38,7 @@ priv struct Decimal {
 
 ///|
 fn decimal_value(input : String) -> Decimal? {
-  let text = input.trim()
+  let text = input.trim_by(Char::is_whitespace)
   let negative = text.has_prefix("-")
   let magnitude = if negative || text.has_prefix("+") { text[1:] } else { text }
   let (integer, fraction) = match magnitude.split_once(".") {

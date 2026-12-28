@@ -3,6 +3,17 @@ pub struct Table {
   header : Array[String]
   rows : Array[Array[String]]
   priv first_record : Int32
+  priv source_records : Array[Int32]?
+}
+
+///|
+/// An unfiltered table has contiguous record numbers. A selection can have
+/// gaps, even if the record column was not requested in the first projection.
+fn Table::record_at(self : Table, index : Int32) -> Int32 {
+  match self.source_records {
+    Some(numbers) if index < numbers.length() => numbers[index]
+    _ => self.first_record + index
+  }
 }
 
 ///|
@@ -38,6 +49,7 @@ pub fn table(
   }
   {
     header: names_for(records[0], header),
+    source_records: None,
     first_record: if header {
       2
     } else {
@@ -192,7 +204,9 @@ pub fn Selector::project(
 
 ///|
 /// Search original rows before projection, so matches can use a hidden column.
-/// Record numbers refer to the input table. With a header, data starts at 2.
+/// Record numbers refer to the original table even across repeated selections.
+/// With a header, data starts at 2. Keep the order and length of rows intact
+/// when relying on source positions.
 pub fn select(
   data : Table,
   columns~ : Array[String] = [],
@@ -214,12 +228,30 @@ pub fn select(
     record_column?,
   )
   let selected = []
+  let positions = if search is Some(_) || !filters.is_empty() {
+    Some([])
+  } else {
+    None
+  }
   for i, row in data.rows {
-    if plan.project(row, i + data.first_record) is Some(result) {
+    let record = data.record_at(i)
+    if plan.project(row, record) is Some(result) {
       selected.push(result)
+      if positions is Some(numbers) {
+        numbers.push(record)
+      }
     }
   }
-  { header: plan.header, rows: selected, first_record: 2, }
+  {
+    ..data,
+    header: plan.header,
+    rows: selected,
+    source_records: if positions is None {
+      data.source_records
+    } else {
+      positions
+    },
+  }
 }
 
 ///|
@@ -230,7 +262,7 @@ pub fn export_table(
 ) -> String raise CsvError {
   let records = [data.header]
   for i, row in data.rows {
-    check_width(i + data.first_record, data.header.length(), row.length())
+    check_width(data.record_at(i), data.header.length(), row.length())
     records.push(row)
   }
   encode(records, delimiter~)
@@ -339,6 +371,7 @@ pub fn window(
   total : Int32,
   max_width~ : Int32 = 28,
 ) -> String raise CsvError {
+  guard !header.is_empty() else { raise EmptyInput }
   guard offset >= 0 && offset <= total && rows.length() <= total - offset else {
     raise InvalidPage("page offset out of range")
   }
@@ -346,7 +379,7 @@ pub fn window(
     raise InvalidPage("invalid page dimensions")
   }
   let stop = offset + rows.length()
-  let widths = Array::make(header.length(), 0)
+  let widths = Array::make(header.length(), 1)
   let table = []
   for i in -1..<(stop - offset) {
     let row = if i < 0 { header } else { rows[i] }
@@ -370,7 +403,7 @@ pub fn window(
     }
     lines.push(parts.join(" | "))
     if i == 0 {
-      lines.push(widths.map(n => "-".repeat(n.max(1))).join("-+-"))
+      lines.push(widths.map(n => "-".repeat(n)).join("-+-"))
     }
   }
   if rows.is_empty() {
